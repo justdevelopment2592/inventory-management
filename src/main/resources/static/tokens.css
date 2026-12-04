@@ -1,13 +1,13 @@
 /* Generated via: npx @google/design.md export DESIGN.md --format css-vars */
 :root {
-  --color-primary: #1d4ed8;
-  --color-primary-hover: #1e40af;
-  --color-primary-soft: #eff6ff;
+  --color-primary: #4f46e5;
+  --color-primary-hover: #4338ca;
+  --color-primary-soft: #eef2ff;
   --color-on-primary: #ffffff;
-  --color-secondary: #0f766e;
+  --color-secondary: #0d9488;
   --color-secondary-soft: #f0fdfa;
   --color-on-secondary: #ffffff;
-  --color-canvas: #f8fafc;
+  --color-canvas: #f4f7fb;
   --color-surface: #ffffff;
   --color-surface-subtle: #f1f5f9;
   --color-on-surface: #0f172a;
@@ -20,8 +20,8 @@
   --color-warning-soft: #fffbeb;
   --color-error: #b91c1c;
   --color-error-soft: #fef2f2;
-  --color-code-bg: #f1f5f9;
-  --color-code-text: #1e3a8a;
+  --color-code-bg: #eef2ff;
+  --color-code-text: #312e81;
   --spacing-xs: 4px;
   --spacing-sm: 8px;
   --spacing-md: 12px;
@@ -29,8 +29,8 @@
   --spacing-xl: 24px;
   --spacing-xxl: 32px;
   --rounded-none: 0px;
-  --rounded-sm: 6px;
-  --rounded-md: 8px;
-  --rounded-lg: 12px;
+  --rounded-sm: 8px;
+  --rounded-md: 11px;
+  --rounded-lg: 16px;
   --rounded-full: 9999px;
 }
