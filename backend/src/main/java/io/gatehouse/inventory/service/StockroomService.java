@@ -3,15 +3,19 @@ package io.gatehouse.inventory.service;
 import io.gatehouse.inventory.domain.CountSessionEntity;
 import io.gatehouse.inventory.domain.MovementEntity;
 import io.gatehouse.inventory.domain.ProductEntity;
+import io.gatehouse.inventory.domain.ProductPriceEntity;
 import io.gatehouse.inventory.dto.StockroomDtos.*;
 import io.gatehouse.inventory.repo.CountSessionRepository;
 import io.gatehouse.inventory.repo.MovementRepository;
+import io.gatehouse.inventory.repo.ProductPriceRepository;
 import io.gatehouse.inventory.repo.ProductRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -23,15 +27,18 @@ public class StockroomService {
     private static final Set<String> ALLOWED_OUT_REFS = Set.of("Issue slip", "Delivery receipt", "Sales invoice", "Return slip");
 
     private final ProductRepository productRepository;
+    private final ProductPriceRepository productPriceRepository;
     private final MovementRepository movementRepository;
     private final CountSessionRepository countSessionRepository;
 
     public StockroomService(
             ProductRepository productRepository,
+            ProductPriceRepository productPriceRepository,
             MovementRepository movementRepository,
             CountSessionRepository countSessionRepository
     ) {
         this.productRepository = productRepository;
+        this.productPriceRepository = productPriceRepository;
         this.movementRepository = movementRepository;
         this.countSessionRepository = countSessionRepository;
     }
@@ -46,6 +53,23 @@ public class StockroomService {
         return "OK";
     }
 
+    public static BigDecimal computeMarginPct(BigDecimal cost, BigDecimal price) {
+        BigDecimal c = cost == null ? BigDecimal.ZERO : cost;
+        BigDecimal p = price == null ? BigDecimal.ZERO : price;
+        if (p.compareTo(BigDecimal.ZERO) <= 0) return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        return p.subtract(c)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(p, 2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal nonNegativeMoney(BigDecimal val, String fieldName) {
+        if (val == null) return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (val.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " cannot be negative");
+        }
+        return val.setScale(2, RoundingMode.HALF_UP);
+    }
+
     private void validateNotFuture(LocalDate date) {
         if (date == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date is required");
@@ -53,6 +77,24 @@ public class StockroomService {
         if (date.isAfter(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dates cannot be in the future");
         }
+    }
+
+    private ProductPriceView toPriceView(ProductPriceEntity pr, ProductEntity p) {
+        BigDecimal cost = p == null ? BigDecimal.ZERO : p.getUnitCost();
+        return new ProductPriceView(
+                pr.getId(),
+                pr.getProductId(),
+                p == null ? "?" : p.getSku(),
+                p == null ? "(removed)" : p.getName(),
+                p == null ? "" : p.getUnit(),
+                cost,
+                pr.getTierName(),
+                pr.getMinQty(),
+                pr.getPrice(),
+                pr.getCurrency(),
+                pr.isActive(),
+                computeMarginPct(cost, pr.getPrice())
+        );
     }
 
     // =========================================================================
@@ -72,6 +114,7 @@ public class StockroomService {
 
         List<DailyBalanceRow> rows = new ArrayList<>();
         int needReorder = 0;
+        BigDecimal totalStockValue = BigDecimal.ZERO;
 
         for (ProductEntity p : products) {
             List<MovementEntity> pMovs = byProduct.getOrDefault(p.getId(), List.of());
@@ -93,9 +136,15 @@ public class StockroomService {
             String status = computeStatus(ending, p.getReorderLevel());
             if (ending <= p.getReorderLevel()) needReorder++;
 
+            BigDecimal cost = p.getUnitCost() == null ? BigDecimal.ZERO : p.getUnitCost();
+            BigDecimal defPrice = p.getDefaultPrice() == null ? BigDecimal.ZERO : p.getDefaultPrice();
+            BigDecimal stockVal = cost.multiply(BigDecimal.valueOf(Math.max(0, ending))).setScale(2, RoundingMode.HALF_UP);
+            totalStockValue = totalStockValue.add(stockVal);
+
             rows.add(new DailyBalanceRow(
                     p.getId(), p.getSku(), p.getName(), p.getUnit(),
-                    p.getReorderLevel(), beginning, inSum, outSum, adjSum, ending, status
+                    p.getReorderLevel(), cost, defPrice, stockVal,
+                    beginning, inSum, outSum, adjSum, ending, status
             ));
         }
 
@@ -111,7 +160,10 @@ public class StockroomService {
                 .distinct()
                 .count();
 
-        return new DailyBalanceResponse(target, products.size(), needReorder, receiptsThatDay, issuesThatDay, rows);
+        return new DailyBalanceResponse(
+                target, products.size(), needReorder, receiptsThatDay, issuesThatDay,
+                totalStockValue.setScale(2, RoundingMode.HALF_UP), rows
+        );
     }
 
     // =========================================================================
@@ -137,7 +189,6 @@ public class StockroomService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supplier is required");
         }
 
-        // Rule 3: Stock-in document is unique per type, number, and supplier
         if (movementRepository.existsByTypeAndRefTypeIgnoreCaseAndRefNoIgnoreCaseAndPartyIgnoreCase("in", refType, refNo, supplier)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     refType + " " + refNo + " from " + supplier + " is already recorded");
@@ -197,7 +248,6 @@ public class StockroomService {
                 .collect(Collectors.toMap(ProductEntity::getId, p -> p));
         Map<String, Integer> currentBalances = computeAllOnHandBalances();
 
-        // Aggregate requested quantities per product so duplicate product lines can't bypass Rule 4
         Map<String, Integer> requestedByProduct = new HashMap<>();
         for (MovementLineInput line : validLines) {
             if (!products.containsKey(line.productId())) {
@@ -388,20 +438,20 @@ public class StockroomService {
     }
 
     // =========================================================================
-    // 6. Product Catalog
+    // 6. Product Catalog & Pricing
     // =========================================================================
 
     @Transactional(readOnly = true)
     public List<ProductView> listProducts() {
         Map<String, Integer> balances = computeAllOnHandBalances();
-        return productRepository.findAllByOrderBySkuAsc().stream()
-                .map(p -> {
-                    int onHand = balances.getOrDefault(p.getId(), 0);
-                    return new ProductView(
-                            p.getId(), p.getSku(), p.getName(), p.getUnit(),
-                            p.getReorderLevel(), onHand, computeStatus(onHand, p.getReorderLevel())
-                    );
-                })
+        List<ProductEntity> products = productRepository.findAllByOrderBySkuAsc();
+        Map<String, ProductEntity> prodMap = products.stream().collect(Collectors.toMap(ProductEntity::getId, p -> p));
+        Map<String, List<ProductPriceView>> pricesByProduct = productPriceRepository.findAllByOrderByProductIdAscMinQtyAscTierNameAsc().stream()
+                .map(pr -> toPriceView(pr, prodMap.get(pr.getProductId())))
+                .collect(Collectors.groupingBy(ProductPriceView::productId));
+
+        return products.stream()
+                .map(p -> toProductView(p, balances.getOrDefault(p.getId(), 0), pricesByProduct.getOrDefault(p.getId(), List.of())))
                 .toList();
     }
 
@@ -417,13 +467,26 @@ public class StockroomService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "SKU already exists: " + sku);
         }
 
+        BigDecimal unitCost = nonNegativeMoney(req.unitCost(), "Unit cost");
+        BigDecimal defaultPrice = nonNegativeMoney(req.defaultPrice(), "Selling price");
+
         ProductEntity p = new ProductEntity();
         p.setId(UUID.randomUUID().toString());
         p.setSku(sku);
         p.setName(name);
         p.setUnit(unit);
         p.setReorderLevel(req.reorderLevel() == null ? 0 : Math.max(0, req.reorderLevel()));
+        p.setUnitCost(unitCost);
+        p.setDefaultPrice(defaultPrice);
         productRepository.save(p);
+
+        List<ProductPriceView> savedPrices = new ArrayList<>();
+        if (req.prices() != null) {
+            for (ProductPriceInput tier : req.prices()) {
+                if (tier == null || tier.tierName() == null || tier.tierName().isBlank() || tier.price() == null) continue;
+                savedPrices.add(savePriceTierEntity(p, tier));
+            }
+        }
 
         int openQty = req.openingQty() == null ? 0 : Math.max(0, req.openingQty());
         if (openQty > 0) {
@@ -441,8 +504,145 @@ public class StockroomService {
             movementRepository.save(openMov);
         }
 
-        return new ProductView(p.getId(), p.getSku(), p.getName(), p.getUnit(),
-                p.getReorderLevel(), openQty, computeStatus(openQty, p.getReorderLevel()));
+        return toProductView(p, openQty, savedPrices);
+    }
+
+    @Transactional
+    public ProductView updateProductPricing(String productId, UpdateProductPricingRequest req) {
+        ProductEntity p = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        if (req.unitCost() != null) {
+            p.setUnitCost(nonNegativeMoney(req.unitCost(), "Unit cost"));
+        }
+        if (req.defaultPrice() != null) {
+            p.setDefaultPrice(nonNegativeMoney(req.defaultPrice(), "Selling price"));
+        }
+        productRepository.save(p);
+
+        int onHand = computeAllOnHandBalances().getOrDefault(p.getId(), 0);
+        List<ProductPriceView> prices = productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(p.getId()).stream()
+                .map(pr -> toPriceView(pr, p))
+                .toList();
+        return toProductView(p, onHand, prices);
+    }
+
+    // =========================================================================
+    // 7. Multi-Price Tiers Management
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<ProductPriceView> listAllPrices() {
+        Map<String, ProductEntity> prodMap = productRepository.findAll().stream()
+                .collect(Collectors.toMap(ProductEntity::getId, p -> p));
+        return productPriceRepository.findAllByOrderByProductIdAscMinQtyAscTierNameAsc().stream()
+                .map(pr -> toPriceView(pr, prodMap.get(pr.getProductId())))
+                .sorted(Comparator.comparing(ProductPriceView::sku)
+                        .thenComparingInt(ProductPriceView::minQty)
+                        .thenComparing(ProductPriceView::tierName))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductPriceView> listProductPrices(String productId) {
+        ProductEntity p = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        return productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(productId).stream()
+                .map(pr -> toPriceView(pr, p))
+                .toList();
+    }
+
+    @Transactional
+    public ProductPriceView addProductPrice(String productId, ProductPriceInput req) {
+        ProductEntity p = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        return savePriceTierEntity(p, req);
+    }
+
+    @Transactional
+    public ProductPriceView updateProductPrice(String productId, String priceId, ProductPriceInput req) {
+        ProductEntity p = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        ProductPriceEntity existing = productPriceRepository.findByIdAndProductId(priceId, productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Price tier not found"));
+
+        String tierName = req.tierName() == null ? existing.getTierName() : req.tierName().trim();
+        if (tierName.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tier name is required");
+        }
+        int minQty = req.minQty() == null ? existing.getMinQty() : req.minQty();
+        if (minQty < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Minimum quantity must be at least 1");
+        }
+        boolean keyChanged = !existing.getTierName().equalsIgnoreCase(tierName) || existing.getMinQty() != minQty;
+        if (keyChanged && productPriceRepository.existsByProductIdAndTierNameIgnoreCaseAndMinQty(productId, tierName, minQty)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Price tier '" + tierName + "' with min qty " + minQty + " already exists for " + p.getSku());
+        }
+
+        existing.setTierName(tierName);
+        existing.setMinQty(minQty);
+        if (req.price() != null) {
+            existing.setPrice(nonNegativeMoney(req.price(), "Tier price"));
+        }
+        if (req.currency() != null && !req.currency().isBlank()) {
+            existing.setCurrency(req.currency().trim().toUpperCase(Locale.ROOT));
+        }
+        if (req.active() != null) {
+            existing.setActive(req.active());
+        }
+        productPriceRepository.save(existing);
+        return toPriceView(existing, p);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteProductPrice(String productId, String priceId) {
+        ProductPriceEntity existing = productPriceRepository.findByIdAndProductId(priceId, productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Price tier not found"));
+        productPriceRepository.delete(existing);
+        return Map.of("deleted", true, "id", priceId, "productId", productId);
+    }
+
+    private ProductPriceView savePriceTierEntity(ProductEntity p, ProductPriceInput req) {
+        String tierName = req.tierName() == null ? "" : req.tierName().trim();
+        if (tierName.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Price tier name is required");
+        }
+        int minQty = req.minQty() == null ? 1 : req.minQty();
+        if (minQty < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Minimum quantity must be at least 1");
+        }
+        if (req.price() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tier price is required");
+        }
+        BigDecimal price = nonNegativeMoney(req.price(), "Tier price");
+        if (productPriceRepository.existsByProductIdAndTierNameIgnoreCaseAndMinQty(p.getId(), tierName, minQty)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Price tier '" + tierName + "' (min qty " + minQty + ") already exists for " + p.getSku());
+        }
+
+        ProductPriceEntity entity = new ProductPriceEntity();
+        entity.setId(UUID.randomUUID().toString());
+        entity.setProductId(p.getId());
+        entity.setTierName(tierName);
+        entity.setMinQty(minQty);
+        entity.setPrice(price);
+        entity.setCurrency(req.currency() == null || req.currency().isBlank() ? "PHP" : req.currency().trim().toUpperCase(Locale.ROOT));
+        entity.setActive(req.active() == null || req.active());
+        productPriceRepository.save(entity);
+        return toPriceView(entity, p);
+    }
+
+    private ProductView toProductView(ProductEntity p, int onHand, List<ProductPriceView> prices) {
+        BigDecimal cost = p.getUnitCost() == null ? BigDecimal.ZERO : p.getUnitCost();
+        BigDecimal price = p.getDefaultPrice() == null ? BigDecimal.ZERO : p.getDefaultPrice();
+        BigDecimal stockVal = cost.multiply(BigDecimal.valueOf(Math.max(0, onHand))).setScale(2, RoundingMode.HALF_UP);
+        return new ProductView(
+                p.getId(), p.getSku(), p.getName(), p.getUnit(),
+                p.getReorderLevel(), cost, price,
+                computeMarginPct(cost, price), stockVal,
+                onHand, computeStatus(onHand, p.getReorderLevel()),
+                prices
+        );
     }
 
     private Map<String, Integer> computeAllOnHandBalances() {

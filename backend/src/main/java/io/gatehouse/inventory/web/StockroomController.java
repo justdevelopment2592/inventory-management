@@ -101,6 +101,42 @@ public class StockroomController {
         return stockroomService.createProduct(req, actorEmail(servletReq));
     }
 
+    @PutMapping("/products/{id}/pricing")
+    public ProductView updateProductPricing(@PathVariable String id, @RequestBody UpdateProductPricingRequest req) {
+        return stockroomService.updateProductPricing(id, req);
+    }
+
+    // --- 7. Multi-Price Tiers ---
+    @GetMapping("/prices")
+    public List<ProductPriceView> listAllPrices() {
+        return stockroomService.listAllPrices();
+    }
+
+    @GetMapping("/products/{id}/prices")
+    public List<ProductPriceView> listProductPrices(@PathVariable String id) {
+        return stockroomService.listProductPrices(id);
+    }
+
+    @PostMapping("/products/{id}/prices")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ProductPriceView addProductPrice(@PathVariable String id, @RequestBody ProductPriceInput req) {
+        return stockroomService.addProductPrice(id, req);
+    }
+
+    @PutMapping("/products/{id}/prices/{priceId}")
+    public ProductPriceView updateProductPrice(
+            @PathVariable String id,
+            @PathVariable String priceId,
+            @RequestBody ProductPriceInput req
+    ) {
+        return stockroomService.updateProductPrice(id, priceId, req);
+    }
+
+    @DeleteMapping("/products/{id}/prices/{priceId}")
+    public Map<String, Object> deleteProductPrice(@PathVariable String id, @PathVariable String priceId) {
+        return stockroomService.deleteProductPrice(id, priceId);
+    }
+
     private static String actorEmail(HttpServletRequest req) {
         String email = req.getHeader("x-user-email");
         return (email == null || email.isBlank()) ? "anonymous" : email;

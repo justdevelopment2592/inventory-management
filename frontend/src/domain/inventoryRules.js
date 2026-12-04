@@ -6,12 +6,14 @@ export const STOCKROOM_TABS = [
   { key: 'out', label: 'Stock out', perm: 'inventory.stock-out:create' },
   { key: 'cnt', label: 'Daily count', perm: 'inventory.daily-count:create' },
   { key: 'led', label: 'Stock card', perm: 'inventory.stock-card:view' },
-  { key: 'prd', label: 'Products', perm: 'inventory.products:view' }
+  { key: 'prd', label: 'Products', perm: 'inventory.products:view' },
+  { key: 'prc', label: 'Pricing & Multi-Price', perm: 'inventory.pricing:view' }
 ];
 
 export const IN_REF_TYPES = ['Delivery receipt', 'Supplier invoice'];
 export const OUT_REF_TYPES = ['Issue slip', 'Delivery receipt', 'Sales invoice', 'Return slip'];
 export const OUT_REASONS = ['Issue to branch', 'Sale', 'Damaged or expired', 'Return to supplier'];
+export const PRICE_TIER_PRESETS = ['Retail', 'Wholesale', 'Distributor', 'Branch', 'VIP', 'Promo'];
 
 export function hasPermission(user, perm) {
   if (!perm) return true;
@@ -45,6 +47,25 @@ export function formatLongDate(isoStr) {
 
 export function formatNum(n) {
   return Number(n || 0).toLocaleString('en-PH');
+}
+
+export function formatMoney(n, currency = 'PHP') {
+  const val = Number(n || 0);
+  const symbol = currency === 'USD' ? '$' : '₱';
+  return `${symbol}${val.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function computeMarginPct(cost, price) {
+  const c = Number(cost || 0);
+  const p = Number(price || 0);
+  if (p <= 0) return 0;
+  return ((p - c) / p) * 100;
+}
+
+export function marginBadgeHtml(pct) {
+  const n = Number(pct || 0);
+  const cls = n < 0 ? 'bad' : n < 10 ? 'low' : 'ok';
+  return `<span class="badge ${cls}">${n.toFixed(1)}%</span>`;
 }
 
 export function statusBadgeHtml(status) {

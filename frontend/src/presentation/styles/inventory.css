@@ -190,7 +190,23 @@ main { min-width: 0; width: 100%; }
 .pos { color: var(--color-success); font-weight: 600; }
 .neg { color: var(--color-error); font-weight: 600; }
 .line-row { display: grid; grid-template-columns: minmax(200px, 2fr) 110px 1.2fr auto; gap: 8px; align-items: center; margin-top: 8px; }
+.tier-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) 110px 130px auto; gap: 8px; align-items: center; margin-top: 8px; }
 .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.grid-2 > .card { margin-bottom: 18px; display: flex; flex-direction: column; }
+.tier-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 2px 8px; border-radius: var(--rounded-full);
+  background: rgba(240, 253, 250, 0.9); border: 1px solid rgba(13, 148, 136, 0.25);
+  color: #0f766e; font-weight: 600; margin: 2px 4px 2px 0; white-space: nowrap;
+}
+.tier-pill.inactive {
+  background: rgba(241, 245, 249, 0.9); border-color: var(--border); color: var(--muted); text-decoration: line-through;
+}
+.table-wrap { overflow-x: auto; }
+@media (max-width: 1100px) {
+  .grid-2 { grid-template-columns: 1fr; }
+}
 .denied-card {
   border: 1px solid #fecaca;
   background: rgba(254, 242, 242, 0.88);

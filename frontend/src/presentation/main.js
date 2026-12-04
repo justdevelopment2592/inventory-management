@@ -5,12 +5,16 @@ import {
   IN_REF_TYPES,
   OUT_REF_TYPES,
   OUT_REASONS,
+  PRICE_TIER_PRESETS,
   hasPermission,
   firstAllowedTab,
   todayIso,
   daysAgoIso,
   formatLongDate,
   formatNum,
+  formatMoney,
+  computeMarginPct,
+  marginBadgeHtml,
   statusBadgeHtml,
   paginate,
   escapeHtml as esc
@@ -35,17 +39,52 @@ function blankDocForm(kind) {
   };
 }
 
+function blankProductForm() {
+  return {
+    sku: '',
+    name: '',
+    unit: '',
+    reorderLevel: '',
+    openingQty: '',
+    unitCost: '',
+    defaultPrice: '',
+    tiers: []
+  };
+}
+
+function blankTierForm() {
+  return {
+    editingId: '',
+    productId: '',
+    tierName: 'Wholesale',
+    minQty: '10',
+    price: '',
+    currency: 'PHP',
+    active: true
+  };
+}
+
 const st = {
   gatewayUrl: 'http://localhost:9090',
   user: null,
   tab: 'ov',
   products: [],
+  prices: [],
   ov: { date: TODAY, q: '', status: '', page: 0, size: 10, data: null },
   in: { form: blankDocForm('in'), recent: [], q: '', page: 0, size: 10 },
   out: { form: blankDocForm('out'), recent: [], q: '', page: 0, size: 10 },
   cnt: { date: TODAY, by: '', counts: {}, balData: null, history: [], hPage: 0, hSize: 10 },
   led: { productId: '', from: daysAgoIso(7), to: TODAY, q: '', page: 0, size: 15, data: null },
-  prd: { form: { sku: '', name: '', unit: '', reorderLevel: '', openingQty: '' }, q: '', status: '', page: 0, size: 10 }
+  prd: { form: blankProductForm(), q: '', status: '', page: 0, size: 10 },
+  prc: {
+    baseForm: { productId: '', unitCost: '', defaultPrice: '' },
+    tierForm: blankTierForm(),
+    q: '',
+    productId: '',
+    activeFilter: '',
+    page: 0,
+    size: 10
+  }
 };
 
 function toast(msg, isErr = false) {
@@ -61,6 +100,7 @@ function clearSessionUi() {
   storage.clearTokens();
   st.user = null;
   st.products = [];
+  st.prices = [];
   document.getElementById('stockroomMain').innerHTML = '';
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');
@@ -125,7 +165,7 @@ function renderDailyBalance() {
     <div class="row" style="justify-content:space-between; align-items:flex-end; margin-bottom:14px;">
       <div>
         <h2 style="margin-bottom:2px;">Daily balance</h2>
-        <p class="sub" style="margin:0;">Beginning balance, movements, and ending balance on ${esc(formatLongDate(d.date))}.</p>
+        <p class="sub" style="margin:0;">Beginning balance, movements, ending balance, and stock valuation on ${esc(formatLongDate(d.date))}.</p>
       </div>
       <div style="width:180px;">
         <label>Date</label>
@@ -136,8 +176,8 @@ function renderDailyBalance() {
     <div class="kpis">
       <div class="kpi"><small>Products</small><strong>${formatNum(d.totalProducts)}</strong></div>
       <div class="kpi"><small>Need reorder</small><strong style="color:${d.needReorderCount ? 'var(--color-warning)' : 'var(--text)'};">${formatNum(d.needReorderCount)}</strong></div>
-      <div class="kpi"><small>Receipts that day</small><strong>${formatNum(d.receiptsCount)}</strong></div>
-      <div class="kpi"><small>Issues that day</small><strong>${formatNum(d.issuesCount)}</strong></div>
+      <div class="kpi"><small>Receipts / Issues</small><strong>${formatNum(d.receiptsCount)} / ${formatNum(d.issuesCount)}</strong></div>
+      <div class="kpi"><small>Stock Value (at Cost)</small><strong>${formatMoney(d.totalStockValue)}</strong></div>
     </div>
 
     <div class="card">
@@ -154,23 +194,31 @@ function renderDailyBalance() {
         </div>
         <button class="btn secondary sm" data-act="reset-ov">Reset</button>
       </div>
-      <table>
-        <thead>
-          <tr><th>Product</th><th>Unit</th><th class="num">Beginning</th><th class="num">In</th><th class="num">Out</th><th class="num">Adjust</th><th class="num">Ending</th><th>Status</th></tr>
-        </thead>
-        <tbody>
-          ${pg.items.length ? pg.items.map((r) => `<tr>
-            <td><strong>${esc(r.name)}</strong><br/><code>${esc(r.sku)}</code></td>
-            <td>${esc(r.unit)}</td>
-            <td class="num">${formatNum(r.beginning)}</td>
-            <td class="num ${r.stockIn ? 'pos' : ''}">${r.stockIn ? '+' + formatNum(r.stockIn) : '0'}</td>
-            <td class="num ${r.stockOut ? 'neg' : ''}">${r.stockOut ? '-' + formatNum(r.stockOut) : '0'}</td>
-            <td class="num ${r.adjustment > 0 ? 'pos' : r.adjustment < 0 ? 'neg' : ''}">${r.adjustment > 0 ? '+' : ''}${formatNum(r.adjustment)}</td>
-            <td class="num"><strong>${formatNum(r.ending)}</strong></td>
-            <td>${statusBadgeHtml(r.status)}</td>
-          </tr>`).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:18px;">No products match filters.</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th><th>Unit</th>
+              <th class="num">Beginning</th><th class="num">In</th><th class="num">Out</th><th class="num">Adjust</th><th class="num">Ending</th>
+              <th class="num">Unit Cost</th><th class="num">Stock Value</th><th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${pg.items.length ? pg.items.map((r) => `<tr>
+              <td><strong>${esc(r.name)}</strong><br/><code>${esc(r.sku)}</code></td>
+              <td>${esc(r.unit)}</td>
+              <td class="num">${formatNum(r.beginning)}</td>
+              <td class="num ${r.stockIn ? 'pos' : ''}">${r.stockIn ? '+' + formatNum(r.stockIn) : '0'}</td>
+              <td class="num ${r.stockOut ? 'neg' : ''}">${r.stockOut ? '-' + formatNum(r.stockOut) : '0'}</td>
+              <td class="num ${r.adjustment > 0 ? 'pos' : r.adjustment < 0 ? 'neg' : ''}">${r.adjustment > 0 ? '+' : ''}${formatNum(r.adjustment)}</td>
+              <td class="num"><strong>${formatNum(r.ending)}</strong></td>
+              <td class="num">${formatMoney(r.unitCost)}</td>
+              <td class="num"><strong>${formatMoney(r.stockValue)}</strong></td>
+              <td>${statusBadgeHtml(r.status)}</td>
+            </tr>`).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:18px;">No products match filters.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       ${renderPaginationHtml(pg, 'ov')}
     </div>`;
 }
@@ -188,7 +236,7 @@ function renderDocScreen(kind) {
         ${st.products.map((pr) => `<option value="${pr.id}" ${l.productId === pr.id ? 'selected' : ''}>${esc(pr.sku)} · ${esc(pr.name)}</option>`).join('')}
       </select>
       <input type="number" min="1" step="1" placeholder="Qty" value="${esc(l.qty)}" data-line-qty="${kind}:${idx}" />
-      <span style="font-size:12.5px; color:var(--muted);">${p ? `${esc(p.unit)} · on hand ${formatNum(p.onHand)}` : ''}</span>
+      <span style="font-size:12.5px; color:var(--muted);">${p ? `${esc(p.unit)} · on hand ${formatNum(p.onHand)} · ${isIn ? 'cost ' + formatMoney(p.unitCost) : 'price ' + formatMoney(p.defaultPrice)}` : ''}</span>
       <button class="btn secondary sm" data-act="del-line" data-kind="${kind}" data-idx="${idx}">×</button>
     </div>`;
   }).join('');
@@ -228,19 +276,21 @@ function renderDocScreen(kind) {
         <h3 style="margin:0;">Recent ${isIn ? 'receipts' : 'issues'}</h3>
         <div style="width:240px;"><input id="docFilterQ" data-doc-search="${kind}" value="${esc(st[kind].q)}" placeholder="Filter document or party…" /></div>
       </div>
-      <table>
-        <thead><tr><th>Date</th><th>Document</th><th>${isIn ? 'Supplier' : 'Issued to'}</th><th class="num">Items</th><th class="num">Total qty</th><th>Recorded by</th></tr></thead>
-        <tbody>
-          ${pg.items.length ? pg.items.map((d) => `<tr>
-            <td>${esc(d.date)}</td>
-            <td>${esc(d.refType)} <code>${esc(d.refNo)}</code></td>
-            <td>${esc(d.party)}</td>
-            <td class="num">${formatNum(d.itemCount)}</td>
-            <td class="num"><strong>${formatNum(d.totalQty)}</strong></td>
-            <td><code>${esc(d.createdBy)}</code></td>
-          </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">No documents recorded yet.</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Document</th><th>${isIn ? 'Supplier' : 'Issued to'}</th><th class="num">Items</th><th class="num">Total qty</th><th>Recorded by</th></tr></thead>
+          <tbody>
+            ${pg.items.length ? pg.items.map((d) => `<tr>
+              <td>${esc(d.date)}</td>
+              <td>${esc(d.refType)} <code>${esc(d.refNo)}</code></td>
+              <td>${esc(d.party)}</td>
+              <td class="num">${formatNum(d.itemCount)}</td>
+              <td class="num"><strong>${formatNum(d.totalQty)}</strong></td>
+              <td><code>${esc(d.createdBy)}</code></td>
+            </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">No documents recorded yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       ${renderPaginationHtml(pg, kind)}
     </div>`;
 }
@@ -278,10 +328,12 @@ function renderDailyCount() {
     </div>
 
     <div class="card">
-      <table>
-        <thead><tr><th>Product</th><th>Unit</th><th class="num">System balance</th><th class="num" style="width:140px;">Counted</th><th class="num">Variance</th></tr></thead>
-        <tbody>${rowsHtml || '<tr><td colspan="5" style="color:var(--muted);">No products found.</td></tr>'}</tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Product</th><th>Unit</th><th class="num">System balance</th><th class="num" style="width:140px;">Counted</th><th class="num">Variance</th></tr></thead>
+          <tbody>${rowsHtml || '<tr><td colspan="5" style="color:var(--muted);">No products found.</td></tr>'}</tbody>
+        </table>
+      </div>
       <div class="row" style="margin-top:16px; justify-content:space-between; align-items:flex-end;">
         <div style="flex:1; max-width:300px;">
           <label>Counted by</label>
@@ -296,19 +348,21 @@ function renderDailyCount() {
 
     <div class="card">
       <h3>Count history</h3>
-      <table>
-        <thead><tr><th>Date</th><th>Reference</th><th>Counted by</th><th class="num">Items counted</th><th class="num">Adjusted</th><th>Posted by</th></tr></thead>
-        <tbody>
-          ${hPg.items.length ? hPg.items.map((h) => `<tr>
-            <td>${esc(h.date)}</td>
-            <td><code>${esc(h.refNo)}</code></td>
-            <td>${esc(h.countedBy)}</td>
-            <td class="num">${formatNum(h.itemsCounted)}</td>
-            <td class="num">${formatNum(h.itemsAdjusted)}</td>
-            <td><code>${esc(h.createdBy)}</code></td>
-          </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">No physical counts posted yet.</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Reference</th><th>Counted by</th><th class="num">Items counted</th><th class="num">Adjusted</th><th>Posted by</th></tr></thead>
+          <tbody>
+            ${hPg.items.length ? hPg.items.map((h) => `<tr>
+              <td>${esc(h.date)}</td>
+              <td><code>${esc(h.refNo)}</code></td>
+              <td>${esc(h.countedBy)}</td>
+              <td class="num">${formatNum(h.itemsCounted)}</td>
+              <td class="num">${formatNum(h.itemsAdjusted)}</td>
+              <td><code>${esc(h.createdBy)}</code></td>
+            </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">No physical counts posted yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       ${renderPaginationHtml(hPg, 'cntHist')}
     </div>`;
 }
@@ -340,33 +394,36 @@ function renderStockCard() {
     </div>
 
     <div class="card">
-      <table>
-        <thead>
-          <tr><th>Date</th><th>Product</th><th>Document</th><th>Party / Note</th><th class="num">In</th><th class="num">Out</th><th class="num">${L.productId ? 'Balance' : 'Recorded by'}</th></tr>
-        </thead>
-        <tbody>
-          ${L.productId && d && pg.page === 0 ? `<tr style="background:rgba(241,245,249,0.6);"><td colspan="6" style="color:var(--muted);">Balance before ${esc(L.from)}</td><td class="num"><strong>${formatNum(d.openingBalanceBeforeFrom)}</strong></td></tr>` : ''}
-          ${pg.items.length ? pg.items.map((m) => {
-            const isPositive = m.signedQty > 0;
-            const absQty = Math.abs(m.signedQty);
-            return `<tr>
-              <td>${esc(m.date)}</td>
-              <td><strong>${esc(m.productName)}</strong><br/><code>${esc(m.sku)}</code></td>
-              <td>${esc(m.refType)} <code>${esc(m.refNo)}</code></td>
-              <td>${esc(m.party || m.note || '—')}</td>
-              <td class="num ${isPositive ? 'pos' : ''}">${isPositive ? '+' + formatNum(absQty) : ''}</td>
-              <td class="num ${!isPositive ? 'neg' : ''}">${!isPositive ? '-' + formatNum(absQty) : ''}</td>
-              <td class="num">${L.productId ? `<strong>${formatNum(m.runningBalance)}</strong>` : `<code>${esc(m.createdBy)}</code>`}</td>
-            </tr>`;
-          }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">No movements match the filters.</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Product</th><th>Document</th><th>Party / Note</th><th class="num">In</th><th class="num">Out</th><th class="num">${L.productId ? 'Balance' : 'Recorded by'}</th></tr>
+          </thead>
+          <tbody>
+            ${L.productId && d && pg.page === 0 ? `<tr style="background:rgba(241,245,249,0.6);"><td colspan="6" style="color:var(--muted);">Balance before ${esc(L.from)}</td><td class="num"><strong>${formatNum(d.openingBalanceBeforeFrom)}</strong></td></tr>` : ''}
+            ${pg.items.length ? pg.items.map((m) => {
+              const isPositive = m.signedQty > 0;
+              const absQty = Math.abs(m.signedQty);
+              return `<tr>
+                <td>${esc(m.date)}</td>
+                <td><strong>${esc(m.productName)}</strong><br/><code>${esc(m.sku)}</code></td>
+                <td>${esc(m.refType)} <code>${esc(m.refNo)}</code></td>
+                <td>${esc(m.party || m.note || '—')}</td>
+                <td class="num ${isPositive ? 'pos' : ''}">${isPositive ? '+' + formatNum(absQty) : ''}</td>
+                <td class="num ${!isPositive ? 'neg' : ''}">${!isPositive ? '-' + formatNum(absQty) : ''}</td>
+                <td class="num">${L.productId ? `<strong>${formatNum(m.runningBalance)}</strong>` : `<code>${esc(m.createdBy)}</code>`}</td>
+              </tr>`;
+            }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">No movements match the filters.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       ${renderPaginationHtml(pg, 'led')}
     </div>`;
 }
 
 function renderProducts() {
   const canCreate = hasPermission(st.user, 'inventory.products:create');
+  const canManagePricing = hasPermission(st.user, 'inventory.pricing:view');
   const q = st.prd.q.trim().toLowerCase();
   const filtered = st.products.filter((p) => {
     if (st.prd.status && p.status !== st.prd.status) return false;
@@ -376,20 +433,46 @@ function renderProducts() {
   const pg = paginate(filtered, st.prd.page, st.prd.size);
   st.prd.page = pg.page;
 
+  const np = st.prd.form;
+  const newMargin = computeMarginPct(np.unitCost, np.defaultPrice);
+  const tiersHtml = (np.tiers || []).map((t, idx) => `
+    <div class="tier-row">
+      <input list="tierPresets" value="${esc(t.tierName)}" placeholder="Tier name (e.g. Wholesale)" data-np-tier="${idx}:tierName" />
+      <input type="number" min="1" step="1" value="${esc(t.minQty)}" placeholder="Min qty" data-np-tier="${idx}:minQty" />
+      <input type="number" min="0" step="0.01" value="${esc(t.price)}" placeholder="Tier price" data-np-tier="${idx}:price" />
+      <button class="btn secondary sm" data-act="del-np-tier" data-idx="${idx}">×</button>
+    </div>`).join('');
+
   return `
     <h2>Products</h2>
-    <p class="sub">Product catalog and reorder thresholds. Opening quantities automatically record an <code>OPEN-&lt;SKU&gt;</code> movement.</p>
+    <p class="sub">Product catalog with unit cost, default selling price, multi-price tiers, and stock valuation.</p>
+
+    <datalist id="tierPresets">
+      ${PRICE_TIER_PRESETS.map((n) => `<option value="${esc(n)}"></option>`).join('')}
+    </datalist>
 
     ${canCreate ? `<div class="card">
       <h3>Add product</h3>
       <div class="grid-form">
-        <div><label>SKU</label><input id="npSku" value="${esc(st.prd.form.sku)}" placeholder="MILK-1L" /></div>
-        <div><label>Product name</label><input id="npName" value="${esc(st.prd.form.name)}" placeholder="Evaporated milk, 370 ml" /></div>
-        <div><label>Unit</label><input id="npUnit" value="${esc(st.prd.form.unit)}" placeholder="can" /></div>
-        <div><label>Reorder level</label><input id="npMin" type="number" min="0" value="${esc(st.prd.form.reorderLevel)}" placeholder="24" /></div>
-        <div><label>Opening quantity (optional)</label><input id="npOpen" type="number" min="0" value="${esc(st.prd.form.openingQty)}" placeholder="0" /></div>
+        <div><label>SKU</label><input id="npSku" value="${esc(np.sku)}" placeholder="MILK-1L" /></div>
+        <div><label>Product name</label><input id="npName" value="${esc(np.name)}" placeholder="Evaporated milk, 370 ml" /></div>
+        <div><label>Unit</label><input id="npUnit" value="${esc(np.unit)}" placeholder="can" /></div>
+        <div><label>Reorder level</label><input id="npMin" type="number" min="0" value="${esc(np.reorderLevel)}" placeholder="24" /></div>
+        <div><label>Opening quantity</label><input id="npOpen" type="number" min="0" value="${esc(np.openingQty)}" placeholder="0" /></div>
+        <div><label>Unit cost (₱)</label><input id="npCost" type="number" min="0" step="0.01" value="${esc(np.unitCost)}" placeholder="42.00" /></div>
+        <div><label>Default selling price (₱)</label><input id="npPrice" type="number" min="0" step="0.01" value="${esc(np.defaultPrice)}" placeholder="55.00" /></div>
       </div>
-      <div class="row" style="margin-top:12px;">
+      ${(Number(np.defaultPrice) > 0) ? `<div style="margin-top:8px; font-size:12.5px; color:var(--muted);">Estimated default margin: ${marginBadgeHtml(newMargin)}</div>` : ''}
+
+      <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+        <div class="row" style="justify-content:space-between; align-items:center;">
+          <strong style="font-size:13px;">Multi-price tiers (optional)</strong>
+          <button class="btn secondary sm" data-act="add-np-tier">+ Add price tier</button>
+        </div>
+        ${tiersHtml || '<div style="font-size:12.5px; color:var(--muted); margin-top:6px;">No extra tiers yet. Add Wholesale, Distributor, VIP, or bulk quantity tiers.</div>'}
+      </div>
+
+      <div class="row" style="margin-top:14px;">
         <button class="btn" data-act="add-prod">+ Add product</button>
       </div>
     </div>` : `<div class="card" style="background:rgba(255,251,235,0.88); border-color:#fde68a; color:var(--color-warning); font-size:13px;">
@@ -409,20 +492,197 @@ function renderProducts() {
           </select>
         </div>
       </div>
-      <table>
-        <thead><tr><th>SKU</th><th>Product</th><th>Unit</th><th class="num">Reorder level</th><th class="num">On hand</th><th>Status</th></tr></thead>
-        <tbody>
-          ${pg.items.length ? pg.items.map((p) => `<tr>
-            <td><code>${esc(p.sku)}</code></td>
-            <td><strong>${esc(p.name)}</strong></td>
-            <td>${esc(p.unit)}</td>
-            <td class="num">${formatNum(p.reorderLevel)}</td>
-            <td class="num"><strong>${formatNum(p.onHand)}</strong></td>
-            <td>${statusBadgeHtml(p.status)}</td>
-          </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:18px;">No products match filters.</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th><th>Unit</th>
+              <th class="num">Unit Cost</th><th class="num">Selling Price</th><th class="num">Margin</th>
+              <th>Multi-Price Tiers</th>
+              <th class="num">On Hand</th><th class="num">Stock Value</th><th>Status</th>
+              ${canManagePricing ? '<th>Action</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${pg.items.length ? pg.items.map((p) => {
+              const tiers = (p.prices || []).map((t) =>
+                `<span class="tier-pill ${t.active ? '' : 'inactive'}">${esc(t.tierName)} (${formatNum(t.minQty)}+): ${formatMoney(t.price, t.currency)}</span>`
+              ).join('');
+              return `<tr>
+                <td><strong>${esc(p.name)}</strong><br/><code>${esc(p.sku)}</code></td>
+                <td>${esc(p.unit)}</td>
+                <td class="num">${formatMoney(p.unitCost)}</td>
+                <td class="num"><strong>${formatMoney(p.defaultPrice)}</strong></td>
+                <td class="num">${marginBadgeHtml(p.marginPct)}</td>
+                <td>${tiers || '<span style="color:var(--muted); font-size:12px;">Default only</span>'}</td>
+                <td class="num"><strong>${formatNum(p.onHand)}</strong><br/><span style="font-size:11px; color:var(--muted);">min ${formatNum(p.reorderLevel)}</span></td>
+                <td class="num">${formatMoney(p.stockValue)}</td>
+                <td>${statusBadgeHtml(p.status)}</td>
+                ${canManagePricing ? `<td><button class="btn secondary sm" data-act="open-pricing" data-pid="${esc(p.id)}">Pricing</button></td>` : ''}
+              </tr>`;
+            }).join('') : `<tr><td colspan="${canManagePricing ? 10 : 9}" style="text-align:center;color:var(--muted);padding:18px;">No products match filters.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
       ${renderPaginationHtml(pg, 'prd')}
+    </div>`;
+}
+
+function renderPricing() {
+  const canUpdateBase = hasPermission(st.user, 'inventory.products:edit');
+  const canCreateTier = hasPermission(st.user, 'inventory.pricing:create');
+  const canUpdateTier = hasPermission(st.user, 'inventory.pricing:edit');
+  const canDeleteTier = hasPermission(st.user, 'inventory.pricing:delete');
+
+  const prodMap = Object.fromEntries(st.products.map((p) => [p.id, p]));
+  const totalStockValue = st.products.reduce((acc, p) => acc + Number(p.stockValue || 0), 0);
+  const avgMargin = st.products.length
+    ? st.products.reduce((acc, p) => acc + Number(p.marginPct || 0), 0) / st.products.length
+    : 0;
+  const activeTiers = st.prices.filter((t) => t.active);
+  const prodsWithTiers = new Set(activeTiers.map((t) => t.productId)).size;
+
+  const bf = st.prc.baseForm;
+  const tf = st.prc.tierForm;
+  const tfProd = prodMap[tf.productId];
+  const basePreviewMargin = computeMarginPct(bf.unitCost, bf.defaultPrice);
+  const tierPreviewMargin = tfProd ? computeMarginPct(tfProd.unitCost, tf.price) : 0;
+
+  const q = st.prc.q.trim().toLowerCase();
+  const filtered = st.prices.filter((t) => {
+    if (st.prc.productId && t.productId !== st.prc.productId) return false;
+    if (st.prc.activeFilter === 'active' && !t.active) return false;
+    if (st.prc.activeFilter === 'inactive' && t.active) return false;
+    if (q && !`${t.sku} ${t.productName} ${t.tierName} ${t.currency}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const pg = paginate(filtered, st.prc.page, st.prc.size);
+  st.prc.page = pg.page;
+
+  return `
+    <h2>Pricing & Multi-Price</h2>
+    <p class="sub">Manage product unit costs, default selling prices, and quantity/channel multi-price tiers (Wholesale, Distributor, VIP, Promo).</p>
+
+    <datalist id="tierPresets">
+      ${PRICE_TIER_PRESETS.map((n) => `<option value="${esc(n)}"></option>`).join('')}
+    </datalist>
+
+    <div class="kpis">
+      <div class="kpi"><small>Inventory Value (at Cost)</small><strong>${formatMoney(totalStockValue)}</strong></div>
+      <div class="kpi"><small>Avg. Default Margin</small><strong>${avgMargin.toFixed(1)}%</strong></div>
+      <div class="kpi"><small>Products w/ Multi-Price</small><strong>${formatNum(prodsWithTiers)} / ${formatNum(st.products.length)}</strong></div>
+      <div class="kpi"><small>Active Price Tiers</small><strong>${formatNum(activeTiers.length)}</strong></div>
+    </div>
+
+    ${(canUpdateBase || canCreateTier) ? `<div class="grid-2">
+      ${canUpdateBase ? `<div class="card">
+        <h3>Update Product Cost &amp; Default Price</h3>
+        <p class="sub" style="margin-bottom:12px;">Adjust purchase cost and standard retail selling price for any product.</p>
+        <div style="margin-bottom:10px;">
+          <label>Product</label>
+          <select id="prcBasePid">
+            <option value="">Choose product…</option>
+            ${st.products.map((p) => `<option value="${p.id}" ${bf.productId === p.id ? 'selected' : ''}>${esc(p.sku)} · ${esc(p.name)} (Cost ${formatMoney(p.unitCost)} / Price ${formatMoney(p.defaultPrice)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid-form">
+          <div><label>Unit Cost (₱)</label><input id="prcBaseCost" type="number" min="0" step="0.01" value="${esc(bf.unitCost)}" placeholder="0.00" /></div>
+          <div><label>Default Selling Price (₱)</label><input id="prcBasePrice" type="number" min="0" step="0.01" value="${esc(bf.defaultPrice)}" placeholder="0.00" /></div>
+        </div>
+        <div style="margin-top:10px; font-size:12.5px; color:var(--muted);">
+          Calculated margin: ${marginBadgeHtml(basePreviewMargin)}
+        </div>
+        <div class="row" style="margin-top:auto; padding-top:14px;">
+          <button class="btn" data-act="save-base-pricing" ${!bf.productId ? 'disabled' : ''}>Save Cost &amp; Price</button>
+        </div>
+      </div>` : ''}
+
+      ${(canCreateTier || (tf.editingId && canUpdateTier)) ? `<div class="card">
+        <h3>${tf.editingId ? 'Edit Multi-Price Tier' : 'Add Multi-Price Tier'}</h3>
+        <p class="sub" style="margin-bottom:12px;">Define tiered pricing by customer channel or minimum order quantity.</p>
+        <div style="margin-bottom:10px;">
+          <label>Product</label>
+          <select id="prcTierPid" ${tf.editingId ? 'disabled' : ''}>
+            <option value="">Choose product…</option>
+            ${st.products.map((p) => `<option value="${p.id}" ${tf.productId === p.id ? 'selected' : ''}>${esc(p.sku)} · ${esc(p.name)} (Cost ${formatMoney(p.unitCost)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid-form">
+          <div><label>Tier Name</label><input id="prcTierName" list="tierPresets" value="${esc(tf.tierName)}" placeholder="Wholesale" /></div>
+          <div><label>Min Qty</label><input id="prcTierMinQty" type="number" min="1" step="1" value="${esc(tf.minQty)}" placeholder="10" /></div>
+          <div><label>Tier Price (₱)</label><input id="prcTierPrice" type="number" min="0" step="0.01" value="${esc(tf.price)}" placeholder="0.00" /></div>
+          <div>
+            <label>Currency</label>
+            <select id="prcTierCurrency">
+              <option value="PHP" ${tf.currency === 'PHP' ? 'selected' : ''}>PHP (₱)</option>
+              <option value="USD" ${tf.currency === 'USD' ? 'selected' : ''}>USD ($)</option>
+            </select>
+          </div>
+        </div>
+        ${tfProd ? `<div style="margin-top:10px; font-size:12.5px; color:var(--muted);">
+          Product cost: <strong>${formatMoney(tfProd.unitCost)}</strong> · Default price: <strong>${formatMoney(tfProd.defaultPrice)}</strong> · Tier margin: ${marginBadgeHtml(tierPreviewMargin)}
+        </div>` : ''}
+        <div class="row" style="margin-top:auto; padding-top:14px;">
+          <button class="btn" data-act="save-tier" ${!tf.productId ? 'disabled' : ''}>${tf.editingId ? 'Update Tier' : '+ Add Price Tier'}</button>
+          ${tf.editingId ? '<button class="btn secondary sm" data-act="cancel-tier-edit">Cancel</button>' : ''}
+        </div>
+      </div>` : ''}
+    </div>` : `<div class="card" style="background:rgba(255,251,235,0.88); border-color:#fde68a; color:var(--color-warning); font-size:13px;">
+      Read-only pricing view. Contact your Administrator if you need permission to edit costs or multi-price tiers.
+    </div>`}
+
+    <div class="card">
+      <div class="row" style="margin-bottom:12px;">
+        <div style="flex:1.4; min-width:190px;"><label>Search Tiers</label><input id="prcQ" value="${esc(st.prc.q)}" placeholder="Search SKU, product, or tier name…" /></div>
+        <div style="width:220px;">
+          <label>Filter Product</label>
+          <select id="prcFilterPid">
+            <option value="">All Products</option>
+            ${st.products.map((p) => `<option value="${p.id}" ${st.prc.productId === p.id ? 'selected' : ''}>${esc(p.sku)} · ${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="width:140px;">
+          <label>Status</label>
+          <select id="prcFilterActive">
+            <option value="">All</option>
+            <option value="active" ${st.prc.activeFilter === 'active' ? 'selected' : ''}>Active</option>
+            <option value="inactive" ${st.prc.activeFilter === 'inactive' ? 'selected' : ''}>Inactive</option>
+          </select>
+        </div>
+        <button class="btn secondary sm" data-act="reset-prc">Reset</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th><th>Price Tier</th><th class="num">Min Qty</th>
+              <th class="num">Unit Cost</th><th class="num">Tier Price</th><th class="num">Margin</th>
+              <th>Status</th>
+              ${(canUpdateTier || canDeleteTier) ? '<th>Actions</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${pg.items.length ? pg.items.map((t) => `<tr>
+              <td><strong>${esc(t.productName)}</strong><br/><code>${esc(t.sku)}</code></td>
+              <td><span class="tier-pill ${t.active ? '' : 'inactive'}">${esc(t.tierName)}</span></td>
+              <td class="num">${formatNum(t.minQty)}+ ${esc(t.unit)}</td>
+              <td class="num">${formatMoney(t.unitCost)}</td>
+              <td class="num"><strong>${formatMoney(t.price, t.currency)}</strong></td>
+              <td class="num">${marginBadgeHtml(t.marginPct)}</td>
+              <td><span class="badge ${t.active ? 'ok' : 'low'}">${t.active ? 'Active' : 'Inactive'}</span></td>
+              ${(canUpdateTier || canDeleteTier) ? `<td>
+                <div class="row" style="gap:6px;">
+                  ${canUpdateTier ? `<button class="btn secondary sm" data-act="edit-tier" data-tid="${esc(t.id)}">Edit</button>` : ''}
+                  ${canUpdateTier ? `<button class="btn secondary sm" data-act="toggle-tier" data-tid="${esc(t.id)}">${t.active ? 'Disable' : 'Enable'}</button>` : ''}
+                  ${canDeleteTier ? `<button class="btn danger sm" data-act="del-tier" data-pid="${esc(t.productId)}" data-tid="${esc(t.id)}">Delete</button>` : ''}
+                </div>
+              </td>` : ''}
+            </tr>`).join('') : `<tr><td colspan="${(canUpdateTier || canDeleteTier) ? 8 : 7}" style="text-align:center;color:var(--muted);padding:18px;">No price tiers match filters.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${renderPaginationHtml(pg, 'prc')}
     </div>`;
 }
 
@@ -440,6 +700,7 @@ function renderActiveView() {
   else if (st.tab === 'cnt') main.innerHTML = renderDailyCount();
   else if (st.tab === 'led') main.innerHTML = renderStockCard();
   else if (st.tab === 'prd') main.innerHTML = renderProducts();
+  else if (st.tab === 'prc') main.innerHTML = renderPricing();
 }
 
 async function loadTabData(tab) {
@@ -473,6 +734,19 @@ async function loadTabData(tab) {
         to: st.led.to,
         q: st.led.q
       });
+    } else if (tab === 'prc') {
+      st.prices = await useCases.listAllPrices();
+      if (!st.prc.baseForm.productId && st.products.length) {
+        const first = st.products[0];
+        st.prc.baseForm = {
+          productId: first.id,
+          unitCost: String(first.unitCost ?? 0),
+          defaultPrice: String(first.defaultPrice ?? 0)
+        };
+      }
+      if (!st.prc.tierForm.productId && st.products.length) {
+        st.prc.tierForm.productId = st.products[0].id;
+      }
     }
     renderActiveView();
   } catch (e) {
@@ -542,6 +816,9 @@ function bindEvents() {
       if (act === 'reset-ov') {
         st.ov.q = ''; st.ov.status = ''; st.ov.page = 0;
         renderActiveView();
+      } else if (act === 'reset-prc') {
+        st.prc.q = ''; st.prc.productId = ''; st.prc.activeFilter = ''; st.prc.page = 0;
+        renderActiveView();
       } else if (act === 'add-line') {
         st[kind].form.lines.push({ productId: '', qty: '' });
         renderActiveView();
@@ -572,17 +849,100 @@ function bindEvents() {
         st.cnt.counts = {};
         toast(res.itemsAdjusted ? `${res.itemsAdjusted} adjustment(s) posted (${res.refNo})` : 'Count matches system — no adjustments needed');
         await loadTabData('cnt');
+      } else if (act === 'add-np-tier') {
+        st.prd.form.tiers.push({ tierName: 'Wholesale', minQty: '10', price: '' });
+        renderActiveView();
+      } else if (act === 'del-np-tier') {
+        const idx = parseInt(actBtn.dataset.idx, 10);
+        st.prd.form.tiers.splice(idx, 1);
+        renderActiveView();
       } else if (act === 'add-prod') {
+        const tiers = (st.prd.form.tiers || [])
+          .filter((t) => t.tierName && t.tierName.trim() && t.price !== '')
+          .map((t) => ({
+            tierName: t.tierName.trim(),
+            minQty: parseInt(t.minQty || '1', 10),
+            price: parseFloat(t.price),
+            currency: 'PHP',
+            active: true
+          }));
         const created = await useCases.createProduct({
           sku: document.getElementById('npSku').value.trim(),
           name: document.getElementById('npName').value.trim(),
           unit: document.getElementById('npUnit').value.trim(),
           reorderLevel: parseInt(document.getElementById('npMin').value || '0', 10),
-          openingQty: parseInt(document.getElementById('npOpen').value || '0', 10)
+          openingQty: parseInt(document.getElementById('npOpen').value || '0', 10),
+          unitCost: parseFloat(document.getElementById('npCost').value || '0'),
+          defaultPrice: parseFloat(document.getElementById('npPrice').value || '0'),
+          prices: tiers
         });
-        st.prd.form = { sku: '', name: '', unit: '', reorderLevel: '', openingQty: '' };
-        toast(`Added product ${created.sku}`);
+        st.prd.form = blankProductForm();
+        toast(`Added product ${created.sku} with ${created.prices.length} tier(s)`);
         await loadTabData('prd');
+      } else if (act === 'open-pricing') {
+        const pid = actBtn.dataset.pid;
+        const p = st.products.find((x) => x.id === pid);
+        if (p) {
+          st.prc.baseForm = { productId: p.id, unitCost: String(p.unitCost ?? 0), defaultPrice: String(p.defaultPrice ?? 0) };
+          st.prc.tierForm = { ...blankTierForm(), productId: p.id };
+          st.prc.productId = p.id;
+          st.prc.page = 0;
+        }
+        await loadTabData('prc');
+      } else if (act === 'save-base-pricing') {
+        const bf = st.prc.baseForm;
+        const updated = await useCases.updateProductPricing(bf.productId, {
+          unitCost: parseFloat(bf.unitCost || '0'),
+          defaultPrice: parseFloat(bf.defaultPrice || '0')
+        });
+        toast(`Updated pricing for ${updated.sku} (Cost ${formatMoney(updated.unitCost)}, Price ${formatMoney(updated.defaultPrice)})`);
+        await loadTabData('prc');
+      } else if (act === 'save-tier') {
+        const tf = st.prc.tierForm;
+        const payload = {
+          tierName: tf.tierName.trim(),
+          minQty: parseInt(tf.minQty || '1', 10),
+          price: parseFloat(tf.price),
+          currency: tf.currency || 'PHP',
+          active: tf.active !== false
+        };
+        if (tf.editingId) {
+          const res = await useCases.updateProductPrice(tf.productId, tf.editingId, payload);
+          toast(`Updated tier ${res.tierName} for ${res.sku}`);
+        } else {
+          const res = await useCases.addProductPrice(tf.productId, payload);
+          toast(`Added tier ${res.tierName} (${formatMoney(res.price, res.currency)}) for ${res.sku}`);
+        }
+        st.prc.tierForm = { ...blankTierForm(), productId: tf.productId };
+        await loadTabData('prc');
+      } else if (act === 'cancel-tier-edit') {
+        st.prc.tierForm = { ...blankTierForm(), productId: st.prc.tierForm.productId };
+        renderActiveView();
+      } else if (act === 'edit-tier') {
+        const t = st.prices.find((x) => x.id === actBtn.dataset.tid);
+        if (t) {
+          st.prc.tierForm = {
+            editingId: t.id,
+            productId: t.productId,
+            tierName: t.tierName,
+            minQty: String(t.minQty),
+            price: String(t.price),
+            currency: t.currency || 'PHP',
+            active: t.active
+          };
+          renderActiveView();
+        }
+      } else if (act === 'toggle-tier') {
+        const t = st.prices.find((x) => x.id === actBtn.dataset.tid);
+        if (t) {
+          await useCases.updateProductPrice(t.productId, t.id, { active: !t.active });
+          toast(`${t.tierName} for ${t.sku} is now ${!t.active ? 'Active' : 'Inactive'}`);
+          await loadTabData('prc');
+        }
+      } else if (act === 'del-tier') {
+        await useCases.deleteProductPrice(actBtn.dataset.pid, actBtn.dataset.tid);
+        toast('Deleted price tier');
+        await loadTabData('prc');
       }
     } catch (err) {
       toast(err.message, true);
@@ -610,6 +970,23 @@ function bindEvents() {
       st.led.to = t.value; st.led.page = 0; loadTabData('led');
     } else if (t.id === 'prdStatus') {
       st.prd.status = t.value; st.prd.page = 0; renderActiveView();
+    } else if (t.id === 'prcBasePid') {
+      const p = st.products.find((x) => x.id === t.value);
+      st.prc.baseForm = {
+        productId: t.value,
+        unitCost: p ? String(p.unitCost ?? 0) : '',
+        defaultPrice: p ? String(p.defaultPrice ?? 0) : ''
+      };
+      renderActiveView();
+    } else if (t.id === 'prcTierPid') {
+      st.prc.tierForm.productId = t.value;
+      renderActiveView();
+    } else if (t.id === 'prcTierCurrency') {
+      st.prc.tierForm.currency = t.value;
+    } else if (t.id === 'prcFilterPid') {
+      st.prc.productId = t.value; st.prc.page = 0; renderActiveView();
+    } else if (t.id === 'prcFilterActive') {
+      st.prc.activeFilter = t.value; st.prc.page = 0; renderActiveView();
     } else if (t.dataset.docField) {
       const [k, field] = t.dataset.docField.split(':');
       st[k].form[field] = t.value;
@@ -649,9 +1026,25 @@ function bindEvents() {
     } else if (t.id === 'prdQ') {
       st.prd.q = t.value; st.prd.page = 0; renderActiveView();
       const el = document.getElementById('prdQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-    } else if (['npSku', 'npName', 'npUnit', 'npMin', 'npOpen'].includes(t.id)) {
-      const map = { npSku: 'sku', npName: 'name', npUnit: 'unit', npMin: 'reorderLevel', npOpen: 'openingQty' };
+    } else if (['npSku', 'npName', 'npUnit', 'npMin', 'npOpen', 'npCost', 'npPrice'].includes(t.id)) {
+      const map = { npSku: 'sku', npName: 'name', npUnit: 'unit', npMin: 'reorderLevel', npOpen: 'openingQty', npCost: 'unitCost', npPrice: 'defaultPrice' };
       st.prd.form[map[t.id]] = t.value;
+    } else if (t.dataset.npTier) {
+      const [idx, field] = t.dataset.npTier.split(':');
+      st.prd.form.tiers[Number(idx)][field] = t.value;
+    } else if (t.id === 'prcBaseCost') {
+      st.prc.baseForm.unitCost = t.value;
+    } else if (t.id === 'prcBasePrice') {
+      st.prc.baseForm.defaultPrice = t.value;
+    } else if (t.id === 'prcTierName') {
+      st.prc.tierForm.tierName = t.value;
+    } else if (t.id === 'prcTierMinQty') {
+      st.prc.tierForm.minQty = t.value;
+    } else if (t.id === 'prcTierPrice') {
+      st.prc.tierForm.price = t.value;
+    } else if (t.id === 'prcQ') {
+      st.prc.q = t.value; st.prc.page = 0; renderActiveView();
+      const el = document.getElementById('prcQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
     }
   });
 }

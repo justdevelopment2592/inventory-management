@@ -1,11 +1,36 @@
 package io.gatehouse.inventory.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
 public final class StockroomDtos {
     private StockroomDtos() {}
+
+    // --- Multi-Price Tiers ---
+    public record ProductPriceView(
+            String id,
+            String productId,
+            String sku,
+            String productName,
+            String unit,
+            BigDecimal unitCost,
+            String tierName,
+            int minQty,
+            BigDecimal price,
+            String currency,
+            boolean active,
+            BigDecimal marginPct
+    ) {}
+
+    public record ProductPriceInput(
+            String tierName,
+            Integer minQty,
+            BigDecimal price,
+            String currency,
+            Boolean active
+    ) {}
 
     // --- Products ---
     public record ProductView(
@@ -14,8 +39,13 @@ public final class StockroomDtos {
             String name,
             String unit,
             int reorderLevel,
+            BigDecimal unitCost,
+            BigDecimal defaultPrice,
+            BigDecimal marginPct,
+            BigDecimal stockValue,
             int onHand,
-            String status
+            String status,
+            List<ProductPriceView> prices
     ) {}
 
     public record CreateProductRequest(
@@ -23,7 +53,15 @@ public final class StockroomDtos {
             String name,
             String unit,
             Integer reorderLevel,
-            Integer openingQty
+            Integer openingQty,
+            BigDecimal unitCost,
+            BigDecimal defaultPrice,
+            List<ProductPriceInput> prices
+    ) {}
+
+    public record UpdateProductPricingRequest(
+            BigDecimal unitCost,
+            BigDecimal defaultPrice
     ) {}
 
     // --- Daily Balance ---
@@ -33,6 +71,9 @@ public final class StockroomDtos {
             String name,
             String unit,
             int reorderLevel,
+            BigDecimal unitCost,
+            BigDecimal defaultPrice,
+            BigDecimal stockValue,
             int beginning,
             int stockIn,
             int stockOut,
@@ -47,6 +88,7 @@ public final class StockroomDtos {
             int needReorderCount,
             int receiptsCount,
             int issuesCount,
+            BigDecimal totalStockValue,
             List<DailyBalanceRow> rows
     ) {}
 

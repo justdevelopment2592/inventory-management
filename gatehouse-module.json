@@ -48,7 +48,19 @@
       "key": "products",
       "routes": [
         { "method": "GET", "path": "/inventory/products", "publicRoute": false },
-        { "method": "POST", "path": "/inventory/products", "publicRoute": false }
+        { "method": "POST", "path": "/inventory/products", "publicRoute": false },
+        { "method": "PUT", "path": "/inventory/products/:id/pricing", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Pricing & Multi-Price",
+      "key": "pricing",
+      "routes": [
+        { "method": "GET", "path": "/inventory/prices", "publicRoute": false },
+        { "method": "GET", "path": "/inventory/products/:id/prices", "publicRoute": false },
+        { "method": "POST", "path": "/inventory/products/:id/prices", "publicRoute": false },
+        { "method": "PUT", "path": "/inventory/products/:id/prices/:priceId", "publicRoute": false },
+        { "method": "DELETE", "path": "/inventory/products/:id/prices/:priceId", "publicRoute": false }
       ]
     }
   ]

@@ -79,7 +79,7 @@ export function createInventoryUseCases({ gatewayClient, storage }) {
       return body;
     },
 
-    // 6. Products
+    // 6. Products & Pricing
     async listProducts() {
       const { body } = await gatewayClient.request('/inventory/products');
       return body;
@@ -88,6 +88,39 @@ export function createInventoryUseCases({ gatewayClient, storage }) {
       const { body } = await gatewayClient.request('/inventory/products', {
         method: 'POST',
         body: JSON.stringify(payload)
+      });
+      return body;
+    },
+    async updateProductPricing(productId, payload) {
+      const { body } = await gatewayClient.request(`/inventory/products/${encodeURIComponent(productId)}/pricing`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      return body;
+    },
+
+    // 7. Multi-Price Tiers
+    async listAllPrices() {
+      const { body } = await gatewayClient.request('/inventory/prices');
+      return body;
+    },
+    async addProductPrice(productId, payload) {
+      const { body } = await gatewayClient.request(`/inventory/products/${encodeURIComponent(productId)}/prices`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      return body;
+    },
+    async updateProductPrice(productId, priceId, payload) {
+      const { body } = await gatewayClient.request(`/inventory/products/${encodeURIComponent(productId)}/prices/${encodeURIComponent(priceId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      return body;
+    },
+    async deleteProductPrice(productId, priceId) {
+      const { body } = await gatewayClient.request(`/inventory/products/${encodeURIComponent(productId)}/prices/${encodeURIComponent(priceId)}`, {
+        method: 'DELETE'
       });
       return body;
     }
