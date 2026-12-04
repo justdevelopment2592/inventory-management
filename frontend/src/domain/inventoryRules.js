@@ -13,7 +13,7 @@ export const STOCKROOM_TABS = [
 export const IN_REF_TYPES = ['Delivery receipt', 'Supplier invoice'];
 export const OUT_REF_TYPES = ['Issue slip', 'Delivery receipt', 'Sales invoice', 'Return slip'];
 export const OUT_REASONS = ['Issue to branch', 'Sale', 'Damaged or expired', 'Return to supplier'];
-export const PRICE_TIER_PRESETS = ['Retail', 'Wholesale', 'Distributor', 'Branch', 'VIP', 'Promo'];
+export const PRICE_TIER_PRESETS = ['Default', 'Retail', 'Wholesale', 'Distributor', 'Branch', 'VIP', 'Promo'];
 
 export function hasPermission(user, perm) {
   if (!perm) return true;

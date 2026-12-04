@@ -74,12 +74,13 @@ public class StockroomSeeder implements CommandLineRunner {
         e.setDefaultPrice(new BigDecimal(price));
         ProductEntity saved = productRepository.save(e);
 
-        addTier(saved.getId(), "Wholesale", 10, saved.getDefaultPrice().multiply(new BigDecimal("0.92")).setScale(2, RoundingMode.HALF_UP));
-        addTier(saved.getId(), "Distributor", 50, saved.getDefaultPrice().multiply(new BigDecimal("0.86")).setScale(2, RoundingMode.HALF_UP));
+        addTier(saved.getId(), "Default", 1, saved.getDefaultPrice(), true);
+        addTier(saved.getId(), "Wholesale", 10, saved.getDefaultPrice().multiply(new BigDecimal("0.92")).setScale(2, RoundingMode.HALF_UP), false);
+        addTier(saved.getId(), "Distributor", 50, saved.getDefaultPrice().multiply(new BigDecimal("0.86")).setScale(2, RoundingMode.HALF_UP), false);
         return saved;
     }
 
-    private void addTier(String productId, String tierName, int minQty, BigDecimal price) {
+    private void addTier(String productId, String tierName, int minQty, BigDecimal price, boolean isDefault) {
         ProductPriceEntity pr = new ProductPriceEntity();
         pr.setId(UUID.randomUUID().toString());
         pr.setProductId(productId);
@@ -88,6 +89,7 @@ public class StockroomSeeder implements CommandLineRunner {
         pr.setPrice(price);
         pr.setCurrency("PHP");
         pr.setActive(true);
+        pr.setDefault(isDefault);
         productPriceRepository.save(pr);
     }
 

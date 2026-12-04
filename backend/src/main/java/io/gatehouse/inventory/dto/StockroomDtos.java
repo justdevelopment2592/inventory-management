@@ -21,6 +21,7 @@ public final class StockroomDtos {
             BigDecimal price,
             String currency,
             boolean active,
+            boolean isDefault,
             BigDecimal marginPct
     ) {}
 
@@ -29,7 +30,8 @@ public final class StockroomDtos {
             Integer minQty,
             BigDecimal price,
             String currency,
-            Boolean active
+            Boolean active,
+            Boolean isDefault
     ) {}
 
     // --- Products ---
@@ -93,7 +95,11 @@ public final class StockroomDtos {
     ) {}
 
     // --- Stock In / Stock Out ---
-    public record MovementLineInput(String productId, Integer qty) {}
+    public record MovementLineInput(
+            String productId,
+            Integer qty,
+            String priceTierId
+    ) {}
 
     public record StockInRequest(
             LocalDate date,
@@ -120,6 +126,7 @@ public final class StockroomDtos {
             String party,
             int itemCount,
             int totalQty,
+            BigDecimal totalAmount,
             String createdBy
     ) {}
 
@@ -153,6 +160,9 @@ public final class StockroomDtos {
             String type,
             int qty,
             int signedQty,
+            String priceTierName,
+            BigDecimal unitPrice,
+            BigDecimal lineTotal,
             String refType,
             String refNo,
             String party,

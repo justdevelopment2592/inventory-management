@@ -35,7 +35,7 @@ function blankDocForm(kind) {
     refType: kind === 'in' ? IN_REF_TYPES[0] : OUT_REF_TYPES[0],
     refNo: '',
     reason: OUT_REASONS[0],
-    lines: [{ productId: '', qty: '' }]
+    lines: [{ productId: '', priceTierId: '', qty: '' }]
   };
 }
 
@@ -60,7 +60,8 @@ function blankTierForm() {
     minQty: '10',
     price: '',
     currency: 'PHP',
-    active: true
+    active: true,
+    isDefault: false
   };
 }
 
@@ -228,15 +229,44 @@ function renderDocScreen(kind) {
   const f = st[kind].form;
   const prodMap = Object.fromEntries(st.products.map((p) => [p.id, p]));
 
+  let outGrandTotal = 0;
   const linesHtml = f.lines.map((l, idx) => {
     const p = prodMap[l.productId];
-    return `<div class="line-row">
+    if (isIn) {
+      return `<div class="line-row">
+        <select data-line-prod="${kind}:${idx}">
+          <option value="">Choose product…</option>
+          ${st.products.map((pr) => `<option value="${pr.id}" ${l.productId === pr.id ? 'selected' : ''}>${esc(pr.sku)} · ${esc(pr.name)}</option>`).join('')}
+        </select>
+        <input type="number" min="1" step="1" placeholder="Qty" value="${esc(l.qty)}" data-line-qty="${kind}:${idx}" />
+        <span style="font-size:12.5px; color:var(--muted);">${p ? `${esc(p.unit)} · on hand ${formatNum(p.onHand)} · cost ${formatMoney(p.unitCost)}` : ''}</span>
+        <button class="btn secondary sm" data-act="del-line" data-kind="${kind}" data-idx="${idx}">×</button>
+      </div>`;
+    }
+
+    const activeTiers = p ? (p.prices || []).filter((t) => t.active) : [];
+    const selectedTier = activeTiers.find((t) => t.id === l.priceTierId);
+    const qtyNum = Number(l.qty) > 0 ? Number(l.qty) : 0;
+    const lineTotal = selectedTier && qtyNum > 0 ? Number(selectedTier.price) * qtyNum : 0;
+    outGrandTotal += lineTotal;
+
+    return `<div class="line-row-out">
       <select data-line-prod="${kind}:${idx}">
-        <option value="">Choose product…</option>
+        <option value="">1. Choose product…</option>
         ${st.products.map((pr) => `<option value="${pr.id}" ${l.productId === pr.id ? 'selected' : ''}>${esc(pr.sku)} · ${esc(pr.name)}</option>`).join('')}
       </select>
-      <input type="number" min="1" step="1" placeholder="Qty" value="${esc(l.qty)}" data-line-qty="${kind}:${idx}" />
-      <span style="font-size:12.5px; color:var(--muted);">${p ? `${esc(p.unit)} · on hand ${formatNum(p.onHand)} · ${isIn ? 'cost ' + formatMoney(p.unitCost) : 'price ' + formatMoney(p.defaultPrice)}` : ''}</span>
+      <select data-line-tier="${idx}" ${!p ? 'disabled' : ''}>
+        <option value="">${p ? '2. Select price tier (required)…' : 'Select product first…'}</option>
+        ${activeTiers.map((t) => `<option value="${t.id}" ${l.priceTierId === t.id ? 'selected' : ''}>${esc(t.tierName)}${t.isDefault ? ' ★' : ''} (${formatNum(t.minQty)}+) — ${formatMoney(t.price, t.currency)}</option>`).join('')}
+      </select>
+      <input type="number" min="${selectedTier ? selectedTier.minQty : 1}" step="1" placeholder="${selectedTier ? '3. Qty (' + selectedTier.minQty + '+)' : 'Select price'}" value="${esc(l.qty)}" data-line-qty="${kind}:${idx}" ${!selectedTier ? 'disabled' : ''} />
+      <span data-line-summary="${idx}" style="font-size:12.5px; color:var(--muted);">
+        ${p && selectedTier
+          ? `<strong>${formatMoney(lineTotal, selectedTier.currency)}</strong> · on hand ${formatNum(p.onHand)} ${esc(p.unit)}`
+          : p
+            ? `on hand ${formatNum(p.onHand)} ${esc(p.unit)} · <em>select price first</em>`
+            : ''}
+      </span>
       <button class="btn secondary sm" data-act="del-line" data-kind="${kind}" data-idx="${idx}">×</button>
     </div>`;
   }).join('');
@@ -252,7 +282,7 @@ function renderDocScreen(kind) {
     <h2>${isIn ? 'Stock in' : 'Stock out'}</h2>
     <p class="sub">${isIn
       ? 'Record goods received. Each receipt requires a unique supplier document number.'
-      : 'Record goods leaving the stockroom with supporting slip or invoice. Cannot exceed on-hand balance.'}</p>
+      : 'Record goods leaving the stockroom. Select the product and its price tier first before entering quantity.'}</p>
 
     <div class="card">
       <div class="grid-form">
@@ -263,11 +293,14 @@ function renderDocScreen(kind) {
         <div><label>Document no. (required)</label><input value="${esc(f.refNo)}" placeholder="${isIn ? 'DR-20401' : 'IS-0105'}" data-doc-field="${kind}:refNo" /></div>
       </div>
 
-      <h3 style="margin-top:16px; margin-bottom:4px;">Items</h3>
+      <h3 style="margin-top:16px; margin-bottom:4px;">Items ${isIn ? '' : '<span style="font-weight:400; font-size:12px; color:var(--muted);">(1. Product → 2. Price Tier → 3. Qty)</span>'}</h3>
       ${linesHtml}
-      <div class="row" style="margin-top:14px;">
-        <button class="btn secondary sm" data-act="add-line" data-kind="${kind}">+ Add item</button>
-        <button class="btn" data-act="save-doc" data-kind="${kind}">${isIn ? 'Save stock in' : 'Save stock out'}</button>
+      <div class="row" style="margin-top:14px; justify-content:space-between; align-items:center;">
+        <div class="row">
+          <button class="btn secondary sm" data-act="add-line" data-kind="${kind}">+ Add item</button>
+          <button class="btn" data-act="save-doc" data-kind="${kind}">${isIn ? 'Save stock in' : 'Save stock out'}</button>
+        </div>
+        ${isIn ? '' : `<div style="font-size:14px;">Total Amount: <strong id="outGrandTotal">${formatMoney(outGrandTotal)}</strong></div>`}
       </div>
     </div>
 
@@ -278,7 +311,7 @@ function renderDocScreen(kind) {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Document</th><th>${isIn ? 'Supplier' : 'Issued to'}</th><th class="num">Items</th><th class="num">Total qty</th><th>Recorded by</th></tr></thead>
+          <thead><tr><th>Date</th><th>Document</th><th>${isIn ? 'Supplier' : 'Issued to'}</th><th class="num">Items</th><th class="num">Total qty</th>${isIn ? '' : '<th class="num">Total amount</th>'}<th>Recorded by</th></tr></thead>
           <tbody>
             ${pg.items.length ? pg.items.map((d) => `<tr>
               <td>${esc(d.date)}</td>
@@ -286,8 +319,9 @@ function renderDocScreen(kind) {
               <td>${esc(d.party)}</td>
               <td class="num">${formatNum(d.itemCount)}</td>
               <td class="num"><strong>${formatNum(d.totalQty)}</strong></td>
+              ${isIn ? '' : `<td class="num"><strong>${Number(d.totalAmount) > 0 ? formatMoney(d.totalAmount) : '—'}</strong></td>`}
               <td><code>${esc(d.createdBy)}</code></td>
-            </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">No documents recorded yet.</td></tr>'}
+            </tr>`).join('') : `<tr><td colspan="${isIn ? 6 : 7}" style="text-align:center;color:var(--muted);padding:16px;">No documents recorded yet.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -506,7 +540,7 @@ function renderProducts() {
           <tbody>
             ${pg.items.length ? pg.items.map((p) => {
               const tiers = (p.prices || []).map((t) =>
-                `<span class="tier-pill ${t.active ? '' : 'inactive'}">${esc(t.tierName)} (${formatNum(t.minQty)}+): ${formatMoney(t.price, t.currency)}</span>`
+                `<span class="tier-pill ${t.isDefault ? 'def' : ''} ${t.active ? '' : 'inactive'}">${esc(t.tierName)}${t.isDefault ? ' ★' : ''} (${formatNum(t.minQty)}+): ${formatMoney(t.price, t.currency)}</span>`
               ).join('');
               return `<tr>
                 <td><strong>${esc(p.name)}</strong><br/><code>${esc(p.sku)}</code></td>
@@ -622,6 +656,10 @@ function renderPricing() {
         ${tfProd ? `<div style="margin-top:10px; font-size:12.5px; color:var(--muted);">
           Product cost: <strong>${formatMoney(tfProd.unitCost)}</strong> · Default price: <strong>${formatMoney(tfProd.defaultPrice)}</strong> · Tier margin: <span id="prcTierMargin">${marginBadgeHtml(tierPreviewMargin)}</span>
         </div>` : ''}
+        <label style="display:inline-flex; align-items:center; gap:8px; margin-top:10px; cursor:pointer; font-weight:500;">
+          <input id="prcTierDefault" type="checkbox" style="width:auto;" ${tf.isDefault ? 'checked' : ''} />
+          <span>Set as Default price tier (syncs with product default selling price)</span>
+        </label>
         <div class="row" style="margin-top:auto; padding-top:14px;">
           <button class="btn" data-act="save-tier" ${!tf.productId ? 'disabled' : ''}>${tf.editingId ? 'Update Tier' : '+ Add Price Tier'}</button>
           ${tf.editingId ? '<button class="btn secondary sm" data-act="cancel-tier-edit">Cancel</button>' : ''}
@@ -665,7 +703,7 @@ function renderPricing() {
           <tbody>
             ${pg.items.length ? pg.items.map((t) => `<tr>
               <td><strong>${esc(t.productName)}</strong><br/><code>${esc(t.sku)}</code></td>
-              <td><span class="tier-pill ${t.active ? '' : 'inactive'}">${esc(t.tierName)}</span></td>
+              <td><span class="tier-pill ${t.isDefault ? 'def' : ''} ${t.active ? '' : 'inactive'}">${esc(t.tierName)}${t.isDefault ? ' ★ Default' : ''}</span></td>
               <td class="num">${formatNum(t.minQty)}+ ${esc(t.unit)}</td>
               <td class="num">${formatMoney(t.unitCost)}</td>
               <td class="num"><strong>${formatMoney(t.price, t.currency)}</strong></td>
@@ -674,8 +712,9 @@ function renderPricing() {
               ${(canUpdateTier || canDeleteTier) ? `<td>
                 <div class="row" style="gap:6px;">
                   ${canUpdateTier ? `<button class="btn secondary sm" data-act="edit-tier" data-tid="${esc(t.id)}">Edit</button>` : ''}
-                  ${canUpdateTier ? `<button class="btn secondary sm" data-act="toggle-tier" data-tid="${esc(t.id)}">${t.active ? 'Disable' : 'Enable'}</button>` : ''}
-                  ${canDeleteTier ? `<button class="btn danger sm" data-act="del-tier" data-pid="${esc(t.productId)}" data-tid="${esc(t.id)}">Delete</button>` : ''}
+                  ${canUpdateTier && !t.isDefault && t.active ? `<button class="btn secondary sm" data-act="set-default-tier" data-tid="${esc(t.id)}">Set Default</button>` : ''}
+                  ${canUpdateTier && !t.isDefault ? `<button class="btn secondary sm" data-act="toggle-tier" data-tid="${esc(t.id)}">${t.active ? 'Disable' : 'Enable'}</button>` : ''}
+                  ${canDeleteTier && !t.isDefault ? `<button class="btn danger sm" data-act="del-tier" data-pid="${esc(t.productId)}" data-tid="${esc(t.id)}">Delete</button>` : ''}
                 </div>
               </td>` : ''}
             </tr>`).join('') : `<tr><td colspan="${(canUpdateTier || canDeleteTier) ? 8 : 7}" style="text-align:center;color:var(--muted);padding:18px;">No price tiers match filters.</td></tr>`}
@@ -820,23 +859,30 @@ function bindEvents() {
         st.prc.q = ''; st.prc.productId = ''; st.prc.activeFilter = ''; st.prc.page = 0;
         renderActiveView();
       } else if (act === 'add-line') {
-        st[kind].form.lines.push({ productId: '', qty: '' });
+        st[kind].form.lines.push({ productId: '', priceTierId: '', qty: '' });
         renderActiveView();
       } else if (act === 'del-line') {
         const idx = parseInt(actBtn.dataset.idx, 10);
         st[kind].form.lines.splice(idx, 1);
-        if (!st[kind].form.lines.length) st[kind].form.lines.push({ productId: '', qty: '' });
+        if (!st[kind].form.lines.length) st[kind].form.lines.push({ productId: '', priceTierId: '', qty: '' });
         renderActiveView();
       } else if (act === 'save-doc') {
         const f = st[kind].form;
-        const lines = f.lines.filter((l) => l.productId && Number(l.qty) > 0)
-          .map((l) => ({ productId: l.productId, qty: parseInt(l.qty, 10) }));
         if (kind === 'in') {
+          const lines = f.lines.filter((l) => l.productId && Number(l.qty) > 0)
+            .map((l) => ({ productId: l.productId, qty: parseInt(l.qty, 10) }));
           const r = await useCases.postStockIn({ date: f.date, refType: f.refType, refNo: f.refNo, supplier: f.party, lines });
           toast(`Received (${r.items} items) under ${r.refNo}`);
         } else {
+          const withProd = f.lines.filter((l) => l.productId);
+          if (!withProd.length) throw new Error('Add at least one product line');
+          const missingPrice = withProd.find((l) => !l.priceTierId);
+          if (missingPrice) throw new Error('Select a price tier first for every product before saving stock out');
+          const lines = withProd.filter((l) => Number(l.qty) > 0)
+            .map((l) => ({ productId: l.productId, priceTierId: l.priceTierId, qty: parseInt(l.qty, 10) }));
+          if (!lines.length) throw new Error('Enter a positive quantity for at least one item');
           const r = await useCases.postStockOut({ date: f.date, refType: f.refType, refNo: f.refNo, issuedTo: f.party, reason: f.reason, lines });
-          toast(`Issued (${r.items} items) under ${r.refNo}`);
+          toast(`Issued (${r.items} items · ${formatMoney(r.totalAmount)}) under ${r.refNo}`);
         }
         st[kind].form = blankDocForm(kind);
         await loadTabData(kind);
@@ -904,7 +950,8 @@ function bindEvents() {
           minQty: parseInt(tf.minQty || '1', 10),
           price: parseFloat(tf.price),
           currency: tf.currency || 'PHP',
-          active: tf.active !== false
+          active: tf.active !== false,
+          isDefault: Boolean(tf.isDefault)
         };
         if (tf.editingId) {
           const res = await useCases.updateProductPrice(tf.productId, tf.editingId, payload);
@@ -928,9 +975,17 @@ function bindEvents() {
             minQty: String(t.minQty),
             price: String(t.price),
             currency: t.currency || 'PHP',
-            active: t.active
+            active: t.active,
+            isDefault: Boolean(t.isDefault)
           };
           renderActiveView();
+        }
+      } else if (act === 'set-default-tier') {
+        const t = st.prices.find((x) => x.id === actBtn.dataset.tid);
+        if (t) {
+          await useCases.updateProductPrice(t.productId, t.id, { isDefault: true });
+          toast(`${t.tierName} is now the Default price for ${t.sku}`);
+          await loadTabData('prc');
         }
       } else if (act === 'toggle-tier') {
         const t = st.prices.find((x) => x.id === actBtn.dataset.tid);
@@ -983,6 +1038,8 @@ function bindEvents() {
       renderActiveView();
     } else if (t.id === 'prcTierCurrency') {
       st.prc.tierForm.currency = t.value;
+    } else if (t.id === 'prcTierDefault') {
+      st.prc.tierForm.isDefault = t.checked;
     } else if (t.id === 'prcFilterPid') {
       st.prc.productId = t.value; st.prc.page = 0; renderActiveView();
     } else if (t.id === 'prcFilterActive') {
@@ -993,6 +1050,12 @@ function bindEvents() {
     } else if (t.dataset.lineProd) {
       const [k, idx] = t.dataset.lineProd.split(':');
       st[k].form.lines[Number(idx)].productId = t.value;
+      st[k].form.lines[Number(idx)].priceTierId = '';
+      st[k].form.lines[Number(idx)].qty = '';
+      renderActiveView();
+    } else if (t.dataset.lineTier !== undefined) {
+      const idx = Number(t.dataset.lineTier);
+      st.out.form.lines[idx].priceTierId = t.value;
       renderActiveView();
     }
   });
@@ -1006,8 +1069,28 @@ function bindEvents() {
       const [k, field] = t.dataset.docField.split(':');
       st[k].form[field] = t.value;
     } else if (t.dataset.lineQty) {
-      const [k, idx] = t.dataset.lineQty.split(':');
-      st[k].form.lines[Number(idx)].qty = t.value;
+      const [k, idxStr] = t.dataset.lineQty.split(':');
+      const idx = Number(idxStr);
+      st[k].form.lines[idx].qty = t.value;
+      if (k === 'out') {
+        const prodMap = Object.fromEntries(st.products.map((p) => [p.id, p]));
+        let grandTotal = 0;
+        st.out.form.lines.forEach((line, i) => {
+          const pr = prodMap[line.productId];
+          const tier = pr ? (pr.prices || []).find((x) => x.id === line.priceTierId) : null;
+          const qn = Number(line.qty) > 0 ? Number(line.qty) : 0;
+          const lt = tier && qn > 0 ? Number(tier.price) * qn : 0;
+          grandTotal += lt;
+          if (i === idx && pr && tier) {
+            const sumEl = main.querySelector(`[data-line-summary="${idx}"]`);
+            if (sumEl) {
+              sumEl.innerHTML = `<strong>${formatMoney(lt, tier.currency)}</strong> · on hand ${formatNum(pr.onHand)} ${esc(pr.unit)}`;
+            }
+          }
+        });
+        const gtEl = document.getElementById('outGrandTotal');
+        if (gtEl) gtEl.textContent = formatMoney(grandTotal);
+      }
     } else if (t.dataset.docSearch) {
       const k = t.dataset.docSearch;
       st[k].q = t.value; st[k].page = 0; renderActiveView();

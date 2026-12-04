@@ -26,6 +26,11 @@ public class StockroomService {
     private static final Set<String> ALLOWED_IN_REFS = Set.of("Delivery receipt", "Supplier invoice");
     private static final Set<String> ALLOWED_OUT_REFS = Set.of("Issue slip", "Delivery receipt", "Sales invoice", "Return slip");
 
+    private static final Comparator<ProductPriceView> TIER_COMPARATOR = Comparator
+            .comparing(ProductPriceView::isDefault).reversed()
+            .thenComparingInt(ProductPriceView::minQty)
+            .thenComparing(ProductPriceView::tierName);
+
     private final ProductRepository productRepository;
     private final ProductPriceRepository productPriceRepository;
     private final MovementRepository movementRepository;
@@ -93,6 +98,7 @@ public class StockroomService {
                 pr.getPrice(),
                 pr.getCurrency(),
                 pr.isActive(),
+                pr.isDefault(),
                 computeMarginPct(cost, pr.getPrice())
         );
     }
@@ -221,7 +227,7 @@ public class StockroomService {
     }
 
     // =========================================================================
-    // 3. Stock Out
+    // 3. Stock Out (Requires selecting a Price Tier per line)
     // =========================================================================
 
     @Transactional
@@ -248,13 +254,35 @@ public class StockroomService {
                 .collect(Collectors.toMap(ProductEntity::getId, p -> p));
         Map<String, Integer> currentBalances = computeAllOnHandBalances();
 
+        // Validate products, price tier selection, min qty, and stock availability
         Map<String, Integer> requestedByProduct = new HashMap<>();
+        List<ProductPriceEntity> resolvedTiers = new ArrayList<>();
+
         for (MovementLineInput line : validLines) {
-            if (!products.containsKey(line.productId())) {
+            ProductEntity p = products.get(line.productId());
+            if (p == null) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + line.productId());
             }
+            if (line.priceTierId() == null || line.priceTierId().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Select a price tier for " + p.getName() + " before saving stock out");
+            }
+            ProductPriceEntity tier = productPriceRepository.findByIdAndProductId(line.priceTierId().trim(), p.getId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Selected price tier is invalid for " + p.getName()));
+            if (!tier.isActive()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Selected price tier '" + tier.getTierName() + "' is inactive");
+            }
+            if (line.qty() < tier.getMinQty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Price tier '" + tier.getTierName() + "' for " + p.getName()
+                                + " requires minimum quantity of " + tier.getMinQty());
+            }
+            resolvedTiers.add(tier);
             requestedByProduct.merge(line.productId(), line.qty(), Integer::sum);
         }
+
         for (Map.Entry<String, Integer> entry : requestedByProduct.entrySet()) {
             int onHand = currentBalances.getOrDefault(entry.getKey(), 0);
             if (entry.getValue() > onHand) {
@@ -265,23 +293,43 @@ public class StockroomService {
         }
 
         int totalQty = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
         String reason = req.reason() == null || req.reason().isBlank() ? "Issue to branch" : req.reason().trim();
-        for (MovementLineInput line : validLines) {
+
+        for (int i = 0; i < validLines.size(); i++) {
+            MovementLineInput line = validLines.get(i);
+            ProductPriceEntity tier = resolvedTiers.get(i);
+            BigDecimal unitPrice = tier.getPrice().setScale(2, RoundingMode.HALF_UP);
+            BigDecimal lineTotal = unitPrice.multiply(BigDecimal.valueOf(line.qty())).setScale(2, RoundingMode.HALF_UP);
+
             MovementEntity m = new MovementEntity();
             m.setId(UUID.randomUUID().toString());
             m.setMovementDate(date);
             m.setProductId(line.productId());
             m.setType("out");
             m.setQty(line.qty());
+            m.setPriceTierId(tier.getId());
+            m.setPriceTierName(tier.getTierName());
+            m.setUnitPrice(unitPrice);
+            m.setLineTotal(lineTotal);
             m.setRefType(refType);
             m.setRefNo(refNo);
             m.setParty(issuedTo);
             m.setNote(reason);
             m.setCreatedBy(actor);
             movementRepository.save(m);
+
             totalQty += line.qty();
+            totalAmount = totalAmount.add(lineTotal);
         }
-        return Map.of("saved", true, "type", "out", "refNo", refNo, "items", validLines.size(), "totalQty", totalQty);
+        return Map.of(
+                "saved", true,
+                "type", "out",
+                "refNo", refNo,
+                "items", validLines.size(),
+                "totalQty", totalQty,
+                "totalAmount", totalAmount.setScale(2, RoundingMode.HALF_UP)
+        );
     }
 
     @Transactional(readOnly = true)
@@ -290,16 +338,18 @@ public class StockroomService {
         Map<String, RecentDocumentView> grouped = new LinkedHashMap<>();
         for (MovementEntity m : movs) {
             String key = m.getMovementDate() + "|" + m.getRefType() + "|" + m.getRefNo() + "|" + Objects.toString(m.getParty(), "");
+            BigDecimal lineAmt = m.getLineTotal() == null ? BigDecimal.ZERO : m.getLineTotal();
             RecentDocumentView prev = grouped.get(key);
             if (prev == null) {
                 grouped.put(key, new RecentDocumentView(
                         m.getMovementDate(), m.getRefType(), m.getRefNo(),
-                        m.getParty(), 1, m.getQty(), m.getCreatedBy()
+                        m.getParty(), 1, m.getQty(), lineAmt.setScale(2, RoundingMode.HALF_UP), m.getCreatedBy()
                 ));
             } else {
                 grouped.put(key, new RecentDocumentView(
                         prev.date(), prev.refType(), prev.refNo(),
-                        prev.party(), prev.itemCount() + 1, prev.totalQty() + m.getQty(), prev.createdBy()
+                        prev.party(), prev.itemCount() + 1, prev.totalQty() + m.getQty(),
+                        prev.totalAmount().add(lineAmt).setScale(2, RoundingMode.HALF_UP), prev.createdBy()
                 ));
             }
         }
@@ -417,7 +467,8 @@ public class StockroomService {
 
             if (query != null) {
                 String haystack = (m.getRefNo() + " " + m.getRefType() + " " + Objects.toString(m.getParty(), "")
-                        + " " + Objects.toString(m.getNote(), "") + " " + pname + " " + sku).toLowerCase(Locale.ROOT);
+                        + " " + Objects.toString(m.getNote(), "") + " " + Objects.toString(m.getPriceTierName(), "")
+                        + " " + pname + " " + sku).toLowerCase(Locale.ROOT);
                 if (!haystack.contains(query)) continue;
             }
 
@@ -429,7 +480,9 @@ public class StockroomService {
             }
             rows.add(new StockCardRow(
                     m.getId(), m.getMovementDate(), m.getProductId(), sku, pname,
-                    m.getType(), m.getQty(), s, m.getRefType(), m.getRefNo(),
+                    m.getType(), m.getQty(), s,
+                    m.getPriceTierName(), m.getUnitPrice(), m.getLineTotal(),
+                    m.getRefType(), m.getRefNo(),
                     m.getParty(), m.getNote(), m.getCreatedBy(), runCol
             ));
         }
@@ -451,7 +504,12 @@ public class StockroomService {
                 .collect(Collectors.groupingBy(ProductPriceView::productId));
 
         return products.stream()
-                .map(p -> toProductView(p, balances.getOrDefault(p.getId(), 0), pricesByProduct.getOrDefault(p.getId(), List.of())))
+                .map(p -> {
+                    List<ProductPriceView> sortedPrices = pricesByProduct.getOrDefault(p.getId(), List.of()).stream()
+                            .sorted(TIER_COMPARATOR)
+                            .toList();
+                    return toProductView(p, balances.getOrDefault(p.getId(), 0), sortedPrices);
+                })
                 .toList();
     }
 
@@ -480,11 +538,19 @@ public class StockroomService {
         p.setDefaultPrice(defaultPrice);
         productRepository.save(p);
 
+        // Always create the Default price tier in product_prices so multi-price includes Default
         List<ProductPriceView> savedPrices = new ArrayList<>();
+        savedPrices.add(savePriceTierEntity(p, new ProductPriceInput("Default", 1, defaultPrice, "PHP", true, true)));
+
         if (req.prices() != null) {
             for (ProductPriceInput tier : req.prices()) {
                 if (tier == null || tier.tierName() == null || tier.tierName().isBlank() || tier.price() == null) continue;
-                savedPrices.add(savePriceTierEntity(p, tier));
+                if ("default".equalsIgnoreCase(tier.tierName().trim()) && (tier.minQty() == null || tier.minQty() == 1)) {
+                    continue;
+                }
+                savedPrices.add(savePriceTierEntity(p, new ProductPriceInput(
+                        tier.tierName(), tier.minQty(), tier.price(), tier.currency(), tier.active(), false
+                )));
             }
         }
 
@@ -504,6 +570,7 @@ public class StockroomService {
             movementRepository.save(openMov);
         }
 
+        savedPrices.sort(TIER_COMPARATOR);
         return toProductView(p, openQty, savedPrices);
     }
 
@@ -515,13 +582,24 @@ public class StockroomService {
             p.setUnitCost(nonNegativeMoney(req.unitCost(), "Unit cost"));
         }
         if (req.defaultPrice() != null) {
-            p.setDefaultPrice(nonNegativeMoney(req.defaultPrice(), "Selling price"));
+            BigDecimal newDef = nonNegativeMoney(req.defaultPrice(), "Selling price");
+            p.setDefaultPrice(newDef);
+            // Sync the Default tier in product_prices
+            List<ProductPriceEntity> existingTiers = productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(p.getId());
+            Optional<ProductPriceEntity> defTier = existingTiers.stream().filter(ProductPriceEntity::isDefault).findFirst();
+            if (defTier.isPresent()) {
+                defTier.get().setPrice(newDef);
+                productPriceRepository.save(defTier.get());
+            } else {
+                savePriceTierEntity(p, new ProductPriceInput("Default", 1, newDef, "PHP", true, true));
+            }
         }
         productRepository.save(p);
 
         int onHand = computeAllOnHandBalances().getOrDefault(p.getId(), 0);
         List<ProductPriceView> prices = productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(p.getId()).stream()
                 .map(pr -> toPriceView(pr, p))
+                .sorted(TIER_COMPARATOR)
                 .toList();
         return toProductView(p, onHand, prices);
     }
@@ -536,9 +614,7 @@ public class StockroomService {
                 .collect(Collectors.toMap(ProductEntity::getId, p -> p));
         return productPriceRepository.findAllByOrderByProductIdAscMinQtyAscTierNameAsc().stream()
                 .map(pr -> toPriceView(pr, prodMap.get(pr.getProductId())))
-                .sorted(Comparator.comparing(ProductPriceView::sku)
-                        .thenComparingInt(ProductPriceView::minQty)
-                        .thenComparing(ProductPriceView::tierName))
+                .sorted(Comparator.comparing(ProductPriceView::sku).thenComparing(TIER_COMPARATOR))
                 .toList();
     }
 
@@ -548,6 +624,7 @@ public class StockroomService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
         return productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(productId).stream()
                 .map(pr -> toPriceView(pr, p))
+                .sorted(TIER_COMPARATOR)
                 .toList();
     }
 
@@ -579,6 +656,11 @@ public class StockroomService {
                     "Price tier '" + tierName + "' with min qty " + minQty + " already exists for " + p.getSku());
         }
 
+        if (req.active() != null && !req.active() && existing.isDefault()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Cannot disable the Default price tier. Set another active tier as Default first.");
+        }
+
         existing.setTierName(tierName);
         existing.setMinQty(minQty);
         if (req.price() != null) {
@@ -590,6 +672,20 @@ public class StockroomService {
         if (req.active() != null) {
             existing.setActive(req.active());
         }
+
+        if (Boolean.TRUE.equals(req.isDefault())) {
+            if (!existing.isActive()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot set an inactive tier as Default");
+            }
+            clearOtherDefaults(productId, existing.getId());
+            existing.setDefault(true);
+        }
+
+        if (existing.isDefault()) {
+            p.setDefaultPrice(existing.getPrice());
+            productRepository.save(p);
+        }
+
         productPriceRepository.save(existing);
         return toPriceView(existing, p);
     }
@@ -598,8 +694,22 @@ public class StockroomService {
     public Map<String, Object> deleteProductPrice(String productId, String priceId) {
         ProductPriceEntity existing = productPriceRepository.findByIdAndProductId(priceId, productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Price tier not found"));
+        if (existing.isDefault()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Cannot delete the Default price tier. Set another tier as Default first.");
+        }
         productPriceRepository.delete(existing);
         return Map.of("deleted", true, "id", priceId, "productId", productId);
+    }
+
+    private void clearOtherDefaults(String productId, String keepId) {
+        List<ProductPriceEntity> all = productPriceRepository.findByProductIdOrderByMinQtyAscTierNameAsc(productId);
+        for (ProductPriceEntity t : all) {
+            if (t.isDefault() && !t.getId().equals(keepId)) {
+                t.setDefault(false);
+                productPriceRepository.save(t);
+            }
+        }
     }
 
     private ProductPriceView savePriceTierEntity(ProductEntity p, ProductPriceInput req) {
@@ -620,6 +730,12 @@ public class StockroomService {
                     "Price tier '" + tierName + "' (min qty " + minQty + ") already exists for " + p.getSku());
         }
 
+        boolean makeDefault = Boolean.TRUE.equals(req.isDefault());
+        boolean active = req.active() == null || req.active();
+        if (makeDefault && !active) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Default price tier must be active");
+        }
+
         ProductPriceEntity entity = new ProductPriceEntity();
         entity.setId(UUID.randomUUID().toString());
         entity.setProductId(p.getId());
@@ -627,7 +743,15 @@ public class StockroomService {
         entity.setMinQty(minQty);
         entity.setPrice(price);
         entity.setCurrency(req.currency() == null || req.currency().isBlank() ? "PHP" : req.currency().trim().toUpperCase(Locale.ROOT));
-        entity.setActive(req.active() == null || req.active());
+        entity.setActive(active);
+        entity.setDefault(makeDefault);
+
+        if (makeDefault) {
+            clearOtherDefaults(p.getId(), entity.getId());
+            p.setDefaultPrice(price);
+            productRepository.save(p);
+        }
+
         productPriceRepository.save(entity);
         return toPriceView(entity, p);
     }

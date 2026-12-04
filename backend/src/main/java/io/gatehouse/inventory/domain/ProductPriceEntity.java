@@ -32,6 +32,9 @@ public class ProductPriceEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(name = "is_default", nullable = false)
+    private boolean isDefault = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -49,6 +52,8 @@ public class ProductPriceEntity {
     public void setCurrency(String currency) { this.currency = currency == null || currency.isBlank() ? "PHP" : currency; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+    public boolean isDefault() { return isDefault; }
+    public void setDefault(boolean aDefault) { isDefault = aDefault; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

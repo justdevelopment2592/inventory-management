@@ -190,6 +190,7 @@ main { min-width: 0; width: 100%; }
 .pos { color: var(--color-success); font-weight: 600; }
 .neg { color: var(--color-error); font-weight: 600; }
 .line-row { display: grid; grid-template-columns: minmax(200px, 2fr) 110px 1.2fr auto; gap: 8px; align-items: center; margin-top: 8px; }
+.line-row-out { display: grid; grid-template-columns: minmax(180px, 1.7fr) minmax(210px, 1.6fr) 96px minmax(140px, 1.1fr) auto; gap: 8px; align-items: center; margin-top: 8px; }
 .tier-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) 110px 130px auto; gap: 8px; align-items: center; margin-top: 8px; }
 .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
@@ -199,6 +200,9 @@ main { min-width: 0; width: 100%; }
   font-size: 11px; padding: 2px 8px; border-radius: var(--rounded-full);
   background: rgba(240, 253, 250, 0.9); border: 1px solid rgba(13, 148, 136, 0.25);
   color: #0f766e; font-weight: 600; margin: 2px 4px 2px 0; white-space: nowrap;
+}
+.tier-pill.def {
+  background: rgba(238, 242, 255, 0.95); border-color: rgba(79, 70, 229, 0.32); color: #4338ca;
 }
 .tier-pill.inactive {
   background: rgba(241, 245, 249, 0.9); border-color: var(--border); color: var(--muted); text-decoration: line-through;
