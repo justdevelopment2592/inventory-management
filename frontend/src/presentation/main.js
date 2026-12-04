@@ -311,7 +311,7 @@ function renderDailyCount() {
       <td>${esc(r.unit)}</td>
       <td class="num">${formatNum(r.ending)}</td>
       <td style="width:140px;"><input type="number" min="0" step="1" style="text-align:right;" value="${esc(raw ?? '')}" data-cnt-qty="${r.productId}" placeholder="—" /></td>
-      <td class="num ${diff < 0 ? 'neg' : diff > 0 ? 'pos' : ''}">${has ? (diff > 0 ? '+' : '') + formatNum(diff) : '—'}</td>
+      <td class="num ${diff < 0 ? 'neg' : diff > 0 ? 'pos' : ''}" data-cnt-var="${r.productId}">${has ? (diff > 0 ? '+' : '') + formatNum(diff) : '—'}</td>
     </tr>`;
   }).join('');
 
@@ -339,7 +339,7 @@ function renderDailyCount() {
           <label>Counted by</label>
           <input id="cntBy" value="${esc(st.cnt.by || (st.user ? st.user.name : ''))}" placeholder="Your name" />
         </div>
-        <div style="font-size:13px; color:var(--muted);">
+        <div id="cntSummary" style="font-size:13px; color:var(--muted);">
           Counted <strong>${countedCount}</strong> of ${balRows.length} items · <strong>${varianceCount}</strong> with differences
         </div>
         <button class="btn" data-act="post-count">Post count and adjustments</button>
@@ -462,7 +462,7 @@ function renderProducts() {
         <div><label>Unit cost (₱)</label><input id="npCost" type="number" min="0" step="0.01" value="${esc(np.unitCost)}" placeholder="42.00" /></div>
         <div><label>Default selling price (₱)</label><input id="npPrice" type="number" min="0" step="0.01" value="${esc(np.defaultPrice)}" placeholder="55.00" /></div>
       </div>
-      ${(Number(np.defaultPrice) > 0) ? `<div style="margin-top:8px; font-size:12.5px; color:var(--muted);">Estimated default margin: ${marginBadgeHtml(newMargin)}</div>` : ''}
+      <div id="npMarginPreview" style="margin-top:8px; font-size:12.5px; color:var(--muted);">${(Number(np.defaultPrice) > 0) ? `Estimated default margin: ${marginBadgeHtml(newMargin)}` : ''}</div>
 
       <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
         <div class="row" style="justify-content:space-between; align-items:center;">
@@ -590,7 +590,7 @@ function renderPricing() {
           <div><label>Default Selling Price (₱)</label><input id="prcBasePrice" type="number" min="0" step="0.01" value="${esc(bf.defaultPrice)}" placeholder="0.00" /></div>
         </div>
         <div style="margin-top:10px; font-size:12.5px; color:var(--muted);">
-          Calculated margin: ${marginBadgeHtml(basePreviewMargin)}
+          Calculated margin: <span id="prcBaseMargin">${marginBadgeHtml(basePreviewMargin)}</span>
         </div>
         <div class="row" style="margin-top:auto; padding-top:14px;">
           <button class="btn" data-act="save-base-pricing" ${!bf.productId ? 'disabled' : ''}>Save Cost &amp; Price</button>
@@ -620,7 +620,7 @@ function renderPricing() {
           </div>
         </div>
         ${tfProd ? `<div style="margin-top:10px; font-size:12.5px; color:var(--muted);">
-          Product cost: <strong>${formatMoney(tfProd.unitCost)}</strong> · Default price: <strong>${formatMoney(tfProd.defaultPrice)}</strong> · Tier margin: ${marginBadgeHtml(tierPreviewMargin)}
+          Product cost: <strong>${formatMoney(tfProd.unitCost)}</strong> · Default price: <strong>${formatMoney(tfProd.defaultPrice)}</strong> · Tier margin: <span id="prcTierMargin">${marginBadgeHtml(tierPreviewMargin)}</span>
         </div>` : ''}
         <div class="row" style="margin-top:auto; padding-top:14px;">
           <button class="btn" data-act="save-tier" ${!tf.productId ? 'disabled' : ''}>${tf.editingId ? 'Update Tier' : '+ Add Price Tier'}</button>
@@ -1013,10 +1013,29 @@ function bindEvents() {
       st[k].q = t.value; st[k].page = 0; renderActiveView();
       const el = document.getElementById('docFilterQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
     } else if (t.dataset.cntQty) {
-      st.cnt.counts[t.dataset.cntQty] = t.value;
-      renderActiveView();
-      const el = document.querySelector(`[data-cnt-qty="${t.dataset.cntQty}"]`);
-      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      const pid = t.dataset.cntQty;
+      st.cnt.counts[pid] = t.value;
+      const balRows = (st.cnt.balData && st.cnt.balData.rows) || [];
+      let countedCount = 0;
+      let varianceCount = 0;
+      for (const r of balRows) {
+        const raw = st.cnt.counts[r.productId];
+        const has = raw !== undefined && raw !== '';
+        const diff = has ? Number(raw) - r.ending : 0;
+        if (has) countedCount++;
+        if (has && diff !== 0) varianceCount++;
+        if (r.productId === pid) {
+          const varCell = main.querySelector(`[data-cnt-var="${pid}"]`);
+          if (varCell) {
+            varCell.className = `num ${diff < 0 ? 'neg' : diff > 0 ? 'pos' : ''}`;
+            varCell.textContent = has ? `${diff > 0 ? '+' : ''}${formatNum(diff)}` : '—';
+          }
+        }
+      }
+      const sumEl = document.getElementById('cntSummary');
+      if (sumEl) {
+        sumEl.innerHTML = `Counted <strong>${countedCount}</strong> of ${balRows.length} items · <strong>${varianceCount}</strong> with differences`;
+      }
     } else if (t.id === 'cntBy') {
       st.cnt.by = t.value;
     } else if (t.id === 'ledQ') {
@@ -1029,19 +1048,31 @@ function bindEvents() {
     } else if (['npSku', 'npName', 'npUnit', 'npMin', 'npOpen', 'npCost', 'npPrice'].includes(t.id)) {
       const map = { npSku: 'sku', npName: 'name', npUnit: 'unit', npMin: 'reorderLevel', npOpen: 'openingQty', npCost: 'unitCost', npPrice: 'defaultPrice' };
       st.prd.form[map[t.id]] = t.value;
+      if (t.id === 'npCost' || t.id === 'npPrice') {
+        const prev = document.getElementById('npMarginPreview');
+        if (prev) {
+          prev.innerHTML = Number(st.prd.form.defaultPrice) > 0
+            ? `Estimated default margin: ${marginBadgeHtml(computeMarginPct(st.prd.form.unitCost, st.prd.form.defaultPrice))}`
+            : '';
+        }
+      }
     } else if (t.dataset.npTier) {
       const [idx, field] = t.dataset.npTier.split(':');
       st.prd.form.tiers[Number(idx)][field] = t.value;
-    } else if (t.id === 'prcBaseCost') {
-      st.prc.baseForm.unitCost = t.value;
-    } else if (t.id === 'prcBasePrice') {
-      st.prc.baseForm.defaultPrice = t.value;
+    } else if (t.id === 'prcBaseCost' || t.id === 'prcBasePrice') {
+      if (t.id === 'prcBaseCost') st.prc.baseForm.unitCost = t.value;
+      else st.prc.baseForm.defaultPrice = t.value;
+      const mEl = document.getElementById('prcBaseMargin');
+      if (mEl) mEl.innerHTML = marginBadgeHtml(computeMarginPct(st.prc.baseForm.unitCost, st.prc.baseForm.defaultPrice));
     } else if (t.id === 'prcTierName') {
       st.prc.tierForm.tierName = t.value;
     } else if (t.id === 'prcTierMinQty') {
       st.prc.tierForm.minQty = t.value;
     } else if (t.id === 'prcTierPrice') {
       st.prc.tierForm.price = t.value;
+      const prod = st.products.find((x) => x.id === st.prc.tierForm.productId);
+      const mEl = document.getElementById('prcTierMargin');
+      if (mEl && prod) mEl.innerHTML = marginBadgeHtml(computeMarginPct(prod.unitCost, st.prc.tierForm.price));
     } else if (t.id === 'prcQ') {
       st.prc.q = t.value; st.prc.page = 0; renderActiveView();
       const el = document.getElementById('prcQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
