@@ -1,20 +1,35 @@
-# Gatehouse Inventory Microservice & Login Portal
+# Inventory Management (Gatehouse Microservice)
 
-Standalone zero-trust **Inventory** repository (`http://localhost:9093`) that delegates **all authentication and API traffic** through the **Gatehouse API Gateway** (`http://localhost:9090`).
+Standalone zero-trust **Inventory Management** repository separated into Clean Architecture **`backend/`** and **`frontend/`** folders, authenticating and routing all API traffic through the **Gatehouse API Gateway** (`http://localhost:9090`).
 
-## How It Connects to Gatehouse
+## Folder Structure
 
-1. **Login Page (`http://localhost:9093/`)**:
-   - Sends `POST http://localhost:9090/auth/login`, `POST /auth/refresh`, `GET /auth/me`, and `POST /auth/logout` directly through the Gatehouse API Gateway.
-2. **Inventory API (`/inventory/**`)**:
-   - All frontend calls go to `http://localhost:9090/inventory/**` with `Authorization: Bearer <RS256 JWT>`.
-   - Gatehouse Gateway calls `iam-service` (`/gateway/authorize`), checks Valkey-cached user/role permissions (`inventory.stock-list:view`, `inventory.stock-management:create|edit|delete`), strips client `x-user-*` headers, signs `HMAC-SHA256` `x-gateway-signature`, and proxies to `:9093`.
-   - Direct calls to `http://localhost:9093/inventory` without a valid 30-second Gateway HMAC signature are rejected with `401 Untrusted Downstream Request`.
+```text
+inventory-management/
+├── gatehouse-module.json      # Declarative route & feature manifest for Gatehouse IAM
+├── register-module.sh         # Registers this microservice into Gatehouse IAM via GraphQL
+├── backend/                   # Pure Java 17 Spring Boot API (:9093) — HMAC-SHA256 verified
+└── frontend/                  # Separated Clean Architecture UI (:3001)
+    ├── public/                # index.html + tokens.css (Minimal Atmospheric Glass)
+    ├── src/
+    │   ├── domain/            # inventoryRules.js (permissions, stock rules, pagination)
+    │   ├── application/       # inventoryUseCases.js
+    │   ├── infrastructure/    # gatewayClient.js, storageAdapter.js
+    │   └── presentation/      # inventory.css, main.js
+    └── server.mjs             # Standalone Node 22 server (port 3001)
+```
 
 ## Run Locally
 
 ```bash
-chmod +x ./mvnw
-./mvnw spring-boot:run
+# 1. Build & start pure backend API (:9093)
+cd backend && ./mvnw spring-boot:run
+
+# 2. Register module into Gatehouse IAM (first time or on route changes)
+./register-module.sh
+
+# 3. Start standalone frontend (:3001)
+node frontend/server.mjs
 ```
-Then open **http://localhost:9093** in your browser.
+
+Open **http://localhost:3001** in your browser.

@@ -5,17 +5,6 @@
   "active": true,
   "features": [
     {
-      "name": "Inventory Web Portal",
-      "key": "portal-ui",
-      "routes": [
-        { "method": "GET", "path": "/", "publicRoute": true },
-        { "method": "GET", "path": "/index.html", "publicRoute": true },
-        { "method": "GET", "path": "/tokens.css", "publicRoute": true },
-        { "method": "GET", "path": "/ui-config", "publicRoute": true },
-        { "method": "GET", "path": "/favicon.ico", "publicRoute": true }
-      ]
-    },
-    {
       "name": "Stock list",
       "key": "stock-list",
       "routes": [
