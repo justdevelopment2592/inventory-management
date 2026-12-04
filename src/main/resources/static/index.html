@@ -4,33 +4,36 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Gatehouse Inventory — Warehouse Portal</title>
+  <link rel="stylesheet" href="/tokens.css" />
   <style>
     :root {
-      --bg: #090e17;
-      --surface: #111827;
-      --surface-2: #1b2436;
-      --border: #28354f;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --brand: #14b8a6;
-      --brand-hover: #2dd4bf;
-      --danger: #ef4444;
-      --warn: #f59e0b;
-      --ok: #10b981;
+      --bg: var(--color-canvas);
+      --surface: var(--color-surface);
+      --surface-2: var(--color-surface-subtle);
+      --border: var(--color-border);
+      --text: var(--color-on-surface);
+      --muted: var(--color-on-surface-muted);
+      --brand: var(--color-secondary);
+      --brand-hover: #115e59;
+      --danger: var(--color-error);
+      --warn: var(--color-warning);
+      --ok: var(--color-success);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top right, rgba(20,184,166,0.12), transparent 42%), var(--bg);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
       color: var(--text);
       min-height: 100vh;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
     header {
-      background: rgba(17,24,39,0.9);
+      background: rgba(255, 255, 255, 0.94);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
-      padding: 14px 28px;
+      padding: 13px 28px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -42,76 +45,84 @@
     }
     .logo { display: flex; align-items: center; gap: 12px; }
     .logo-badge {
-      width: 36px; height: 36px; border-radius: 9px;
-      background: linear-gradient(135deg, #14b8a6, #3b82f6);
-      display: grid; place-items: center; font-weight: 800; color: #04131a;
+      width: 36px; height: 36px; border-radius: var(--rounded-md);
+      background: var(--color-secondary);
+      display: grid; place-items: center; font-weight: 800; color: var(--color-on-secondary);
+      font-size: 13px; letter-spacing: 0.04em;
+      box-shadow: 0 1px 2px rgba(15, 118, 110, 0.25);
     }
-    .logo h1 { margin: 0; font-size: 16.5px; }
+    .logo h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
     .logo small { display: block; font-size: 12px; color: var(--muted); }
     .pill {
       display: inline-flex; align-items: center; gap: 6px;
-      font-size: 12px; padding: 5px 11px; border-radius: 999px;
-      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+      font-size: 12px; padding: 5px 11px; border-radius: var(--rounded-full);
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-weight: 500;
     }
-    .pill.ok { color: #6ee7b7; border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.1); }
-    .pill.warn { color: #fcd34d; border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.1); }
+    .pill.ok { color: var(--color-success); border-color: #a7f3d0; background: var(--color-success-soft); }
+    .pill.warn { color: var(--color-warning); border-color: #fde68a; background: var(--color-warning-soft); }
 
-    .login-wrap { max-width: 430px; margin: 72px auto; padding: 0 16px; }
-    .container { max-width: 1240px; margin: 24px auto; padding: 0 24px; }
+    .login-wrap { max-width: 440px; margin: 72px auto; padding: 0 16px; }
+    .container { max-width: 1260px; margin: 24px auto; padding: 0 24px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 13px;
+      border-radius: var(--rounded-lg);
       padding: 20px;
       margin-bottom: 18px;
-      box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
-    h2, h3 { margin-top: 0; margin-bottom: 8px; }
+    h2 { margin-top: 0; margin-bottom: 8px; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    h3 { margin-top: 0; margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
     .sub { color: var(--muted); font-size: 13px; margin-top: 0; margin-bottom: 16px; }
-    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
     input, select {
-      width: 100%; padding: 9px 11px; border-radius: 8px;
-      border: 1px solid var(--border); background: #090d16; color: var(--text); font-size: 13.5px;
+      width: 100%; padding: 8px 11px; border-radius: var(--rounded-md);
+      border: 1px solid var(--color-border-strong); background: var(--surface); color: var(--text); font-size: 13.5px;
+      transition: border-color 0.12s, box-shadow 0.12s;
     }
-    input:focus, select:focus { outline: none; border-color: var(--brand); }
+    input:focus, select:focus { outline: none; border-color: var(--color-secondary); box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14); }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
     .kpi {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 15px 18px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--rounded-lg); padding: 16px 18px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
-    .kpi small { color: var(--muted); font-size: 12px; }
-    .kpi strong { display: block; font-size: 24px; margin-top: 4px; }
+    .kpi small { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .kpi strong { display: block; font-size: 24px; margin-top: 4px; color: var(--text); }
 
     .btn {
-      cursor: pointer; border: 1px solid transparent; border-radius: 8px;
-      padding: 9px 14px; font-size: 13px; font-weight: 600;
-      background: var(--brand); color: #041b18; transition: 0.15s; white-space: nowrap;
+      cursor: pointer; border: 1px solid transparent; border-radius: var(--rounded-md);
+      padding: 8px 14px; font-size: 13px; font-weight: 600;
+      background: var(--brand); color: var(--color-on-secondary); transition: 0.15s; white-space: nowrap;
     }
     .btn:hover { background: var(--brand-hover); }
-    .btn.secondary { background: var(--surface-2); border-color: var(--border); color: var(--text); }
-    .btn.secondary:hover { border-color: var(--brand); }
-    .btn.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.45); color: #fca5a5; }
-    .btn.danger:hover { background: rgba(239,68,68,0.28); }
-    .btn.sm { padding: 5px 9px; font-size: 12px; }
+    .btn.secondary { background: var(--surface); border-color: var(--color-border-strong); color: var(--text); }
+    .btn.secondary:hover { background: var(--surface-2); border-color: var(--brand); color: var(--brand); }
+    .btn.danger { background: var(--color-error-soft); border-color: #fecaca; color: var(--color-error); }
+    .btn.danger:hover { background: #fee2e2; border-color: #f87171; }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
 
     table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid rgba(40,53,79,0.65); }
-    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+    thead tr { background: var(--color-canvas); }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
+    tbody tr:hover { background: #f8fafc; }
+    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
     code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px; background: #090d16; padding: 2px 6px; border-radius: 5px; color: #5eead4;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; background: var(--color-code-bg); padding: 2px 6px; border-radius: var(--rounded-sm);
+      color: var(--color-code-text); border: 1px solid var(--border);
     }
     .badge {
-      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-      background: var(--surface-2); border: 1px solid var(--border);
+      display: inline-block; padding: 2px 9px; border-radius: var(--rounded-full); font-size: 11px; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
     }
-    .badge.ok { color: #6ee7b7; border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); }
-    .badge.low { color: #fcd34d; border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.14); }
+    .badge.ok { color: var(--color-success); border-color: #a7f3d0; background: var(--color-success-soft); }
+    .badge.low { color: var(--color-warning); border-color: #fde68a; background: var(--color-warning-soft); }
     .hidden { display: none !important; }
     .toast {
       position: fixed; bottom: 20px; right: 20px; z-index: 99;
-      background: #1e293b; border: 1px solid var(--border); border-radius: 9px;
-      padding: 12px 16px; font-size: 13px; box-shadow: 0 12px 28px rgba(0,0,0,0.45); display: none;
+      background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--rounded-md);
+      padding: 12px 16px; font-size: 13px; font-weight: 600; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14); display: none;
     }
   </style>
 </head>
@@ -157,7 +168,7 @@
       <input id="passwordInput" type="password" value="Manager@12345" onkeydown="if(event.key==='Enter') login()" />
     </div>
     <button class="btn" style="width:100%;" onclick="login()">Sign in via API Gateway</button>
-    <p id="loginErr" style="color:#fca5a5; font-size:12.5px; margin-top:12px; margin-bottom:0;"></p>
+    <p id="loginErr" style="color:var(--color-error); font-size:12.5px; margin-top:12px; margin-bottom:0; font-weight:500;"></p>
   </div>
 </div>
 
@@ -165,8 +176,8 @@
 <div id="dashboardScreen" class="container hidden">
   <div class="kpis">
     <div class="kpi"><small>Total SKUs</small><strong id="kpiTotal">0</strong></div>
-    <div class="kpi"><small>Low Stock Alerts</small><strong id="kpiLow" style="color:#fcd34d;">0</strong></div>
-    <div class="kpi"><small>Gateway Valkey Cache</small><strong id="kpiCache" style="font-size:18px; color:#5eead4;">—</strong></div>
+    <div class="kpi"><small>Low Stock Alerts</small><strong id="kpiLow" style="color:var(--color-warning);">0</strong></div>
+    <div class="kpi"><small>Gateway Valkey Cache</small><strong id="kpiCache" style="font-size:18px; color:var(--color-secondary);">—</strong></div>
     <div class="kpi"><small>Verified Downstream Header</small><strong id="kpiIdentity" style="font-size:14px; margin-top:8px;">—</strong></div>
   </div>
 
@@ -180,8 +191,8 @@
     </div>
   </div>
 
-  <div class="card hidden" id="invDeniedCard" style="border-color:rgba(239,68,68,0.55); background:rgba(239,68,68,0.10);">
-    <h3 style="color:#fca5a5;">&#128274; Access Denied</h3>
+  <div class="card hidden" id="invDeniedCard" style="border-color:#fecaca; background:var(--color-error-soft);">
+    <h3 style="color:var(--color-error);">&#128274; Access Denied</h3>
     <p id="invDeniedMsg" style="font-size:13.5px; margin-bottom:8px;">
       You do not have permission to view warehouse inventory.
     </p>
@@ -359,12 +370,12 @@
     const invPerms = (state.user.effectivePermissions || []).filter(p => p === '*' || p.startsWith('inventory.'));
     document.getElementById('permPills').innerHTML = invPerms.length
       ? invPerms.map(p => `<code style="margin-right:6px;">${esc(p)}</code>`).join('')
-      : '<span style="color:#fca5a5;font-size:13px;">No inventory permissions assigned</span>';
+      : '<span style="color:var(--color-error);font-size:13px;">No inventory access assigned</span>';
 
     const canCreate = hasPerm('inventory.stock-management:create');
     document.getElementById('createPermHint').innerHTML = canCreate
       ? 'Add new stock items to the warehouse catalog.'
-      : '<span style="color:#fcd34d;">Read-only access. Contact your Administrator if you need permission to add or modify inventory.</span>';
+      : '<span style="color:var(--color-warning); font-weight:500;">Read-only access. Contact your Administrator if you need permission to add or modify inventory.</span>';
 
     await loadInventoryList();
   }
