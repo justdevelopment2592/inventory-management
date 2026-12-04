@@ -221,6 +221,12 @@
       <h3 style="margin:0;">Live Warehouse Stock</h3>
       <span style="font-size:12px; color:var(--muted);">Routed via <code id="gwRouteHint">http://localhost:9090/inventory</code></span>
     </div>
+    <div class="row" style="margin-bottom:12px; background:var(--color-canvas); border:1px solid var(--border); border-radius:var(--rounded-md); padding:10px;">
+      <div style="flex:1.4; min-width:180px;"><label>Search Stock</label><input id="invf_q" placeholder="Search ID, SKU, name, category..." oninput="resetInvPageAndRender()" /></div>
+      <div style="width:160px;"><label>Warehouse</label><select id="invf_wh" onchange="resetInvPageAndRender()"><option value="">All Warehouses</option></select></div>
+      <div style="width:145px;"><label>Stock Level</label><select id="invf_status" onchange="resetInvPageAndRender()"><option value="">All Levels</option><option value="ok">Healthy (OK)</option><option value="low">Low Stock</option></select></div>
+      <button class="btn secondary sm" onclick="resetInvFilters()">Reset</button>
+    </div>
     <table>
       <thead>
         <tr>
@@ -235,6 +241,23 @@
       </thead>
       <tbody id="stockTableBody"></tbody>
     </table>
+    <div class="row" style="justify-content:space-between; align-items:center; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+      <div id="invPageSummary" style="font-size:12.5px; color:var(--muted);">Showing 0 of 0 items</div>
+      <div class="row" style="align-items:center; gap:8px;">
+        <label style="margin:0; font-size:12px;">Per page:</label>
+        <select id="invPageSize" style="width:72px; padding:5px 8px;" onchange="changeInvPageSize()">
+          <option value="5">5</option>
+          <option value="10" selected>10</option>
+          <option value="25">25</option>
+          <option value="50">50</option>
+        </select>
+        <button class="btn secondary sm" id="invBtnFirst" onclick="goInvPage(0)">« First</button>
+        <button class="btn secondary sm" id="invBtnPrev" onclick="goInvPage(state.invPage - 1)">‹ Prev</button>
+        <span class="pill" id="invPageIndicator">Page 1 of 1</span>
+        <button class="btn secondary sm" id="invBtnNext" onclick="goInvPage(state.invPage + 1)">Next ›</button>
+        <button class="btn secondary sm" id="invBtnLast" onclick="goInvPage(state.invTotalPages - 1)">Last »</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -245,7 +268,11 @@
     gatewayUrl: 'http://localhost:9090',
     accessToken: localStorage.getItem('inv_access_token') || '',
     refreshToken: localStorage.getItem('inv_refresh_token') || '',
-    user: null
+    user: null,
+    items: [],
+    invPage: 0,
+    invSize: 10,
+    invTotalPages: 1
   };
 
   function notify(msg, isErr = false) {
@@ -398,37 +425,103 @@
       const id = body.verifiedGatewayIdentity || {};
       document.getElementById('kpiIdentity').textContent = `${id.email || 'anon'} (${id.roles || 'no-role'})`;
 
-      const canEdit = hasPerm('inventory.stock-management:edit');
-      const canDel = hasPerm('inventory.stock-management:delete');
-
-      document.getElementById('stockTableBody').innerHTML = (body.items || []).map(item => {
-        const low = item.stockQty <= item.reorderLevel;
-        return `<tr>
-          <td><strong>${esc(item.id)}</strong><br/><code>${esc(item.sku)}</code></td>
-          <td><strong>${esc(item.name)}</strong><br/><small style="color:var(--muted)">${esc(item.category)}</small></td>
-          <td><span class="badge">${esc(item.warehouse)}</span></td>
-          <td>
-            <strong>${item.stockQty}</strong>
-            ${low ? '<span class="badge low">LOW</span>' : '<span class="badge ok">OK</span>'}
-          </td>
-          <td>$${Number(item.unitPriceUsd).toFixed(2)}</td>
-          <td><code>${esc(item.updatedBy)}</code></td>
-          <td>
-            <div class="row" style="gap:6px;">
-              <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${item.stockQty + 1})" title="${canEdit ? 'Add 1 unit' : 'Test Gateway 403'}">+1</button>
-              <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${Math.max(0, item.stockQty - 1)})" title="${canEdit ? 'Remove 1 unit' : 'Test Gateway 403'}">-1</button>
-              <button class="btn danger sm" onclick="deleteItem('${item.id}')" title="${canDel ? 'Delete SKU' : 'Test Gateway 403'}">Delete</button>
-            </div>
-          </td>
-        </tr>`;
-      }).join('');
+      state.items = body.items || [];
+      const whSel = document.getElementById('invf_wh');
+      const prevWh = whSel.value;
+      const warehouses = Array.from(new Set(state.items.map(i => i.warehouse).filter(Boolean))).sort();
+      whSel.innerHTML = '<option value="">All Warehouses</option>' +
+        warehouses.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('');
+      whSel.value = prevWh;
+      renderInventoryTable();
     } catch (e) {
+      state.items = [];
       document.getElementById('stockTableBody').innerHTML = '';
       document.getElementById('kpiTotal').textContent = '—';
       document.getElementById('kpiLow').textContent = '—';
       document.getElementById('invDeniedMsg').textContent = 'You do not have permission to view warehouse inventory.';
       deniedCard.classList.remove('hidden');
     }
+  }
+
+  function resetInvPageAndRender() {
+    state.invPage = 0;
+    renderInventoryTable();
+  }
+
+  function resetInvFilters() {
+    document.getElementById('invf_q').value = '';
+    document.getElementById('invf_wh').value = '';
+    document.getElementById('invf_status').value = '';
+    state.invPage = 0;
+    renderInventoryTable();
+  }
+
+  function changeInvPageSize() {
+    state.invSize = parseInt(document.getElementById('invPageSize').value, 10) || 10;
+    state.invPage = 0;
+    renderInventoryTable();
+  }
+
+  function goInvPage(p) {
+    state.invPage = Math.max(0, Math.min(p, Math.max(0, state.invTotalPages - 1)));
+    renderInventoryTable();
+  }
+
+  function renderInventoryTable() {
+    const q = (document.getElementById('invf_q').value || '').trim().toLowerCase();
+    const wh = document.getElementById('invf_wh').value;
+    const status = document.getElementById('invf_status').value;
+
+    const filtered = state.items.filter(item => {
+      const low = item.stockQty <= item.reorderLevel;
+      if (q && !`${item.id} ${item.sku} ${item.name} ${item.category} ${item.warehouse}`.toLowerCase().includes(q)) return false;
+      if (wh && item.warehouse !== wh) return false;
+      if (status === 'low' && !low) return false;
+      if (status === 'ok' && low) return false;
+      return true;
+    });
+
+    const total = filtered.length;
+    state.invTotalPages = Math.max(1, Math.ceil(total / state.invSize));
+    state.invPage = Math.max(0, Math.min(state.invPage, state.invTotalPages - 1));
+    const startIdx = state.invPage * state.invSize;
+    const pageItems = filtered.slice(startIdx, startIdx + state.invSize);
+
+    const canEdit = hasPerm('inventory.stock-management:edit');
+    const canDel = hasPerm('inventory.stock-management:delete');
+
+    document.getElementById('stockTableBody').innerHTML = pageItems.length
+      ? pageItems.map(item => {
+          const low = item.stockQty <= item.reorderLevel;
+          return `<tr>
+            <td><strong>${esc(item.id)}</strong><br/><code>${esc(item.sku)}</code></td>
+            <td><strong>${esc(item.name)}</strong><br/><small style="color:var(--muted)">${esc(item.category)}</small></td>
+            <td><span class="badge">${esc(item.warehouse)}</span></td>
+            <td>
+              <strong>${item.stockQty}</strong>
+              ${low ? '<span class="badge low">LOW</span>' : '<span class="badge ok">OK</span>'}
+            </td>
+            <td>$${Number(item.unitPriceUsd).toFixed(2)}</td>
+            <td><code>${esc(item.updatedBy)}</code></td>
+            <td>
+              <div class="row" style="gap:6px;">
+                <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${item.stockQty + 1})" title="${canEdit ? 'Add 1 unit' : 'Restricted'}">+1</button>
+                <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${Math.max(0, item.stockQty - 1)})" title="${canEdit ? 'Remove 1 unit' : 'Restricted'}">-1</button>
+                <button class="btn danger sm" onclick="deleteItem('${item.id}')" title="${canDel ? 'Delete SKU' : 'Restricted'}">Delete</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="7" style="text-align:center; color:var(--muted); padding:18px;">No inventory items match the current filters.</td></tr>';
+
+    const start = total === 0 ? 0 : startIdx + 1;
+    const end = Math.min(total, startIdx + state.invSize);
+    document.getElementById('invPageSummary').textContent = `Showing ${start}–${end} of ${total} item(s)`;
+    document.getElementById('invPageIndicator').textContent = `Page ${state.invPage + 1} of ${state.invTotalPages}`;
+    document.getElementById('invBtnFirst').disabled = state.invPage === 0;
+    document.getElementById('invBtnPrev').disabled = state.invPage === 0;
+    document.getElementById('invBtnNext').disabled = state.invPage >= state.invTotalPages - 1;
+    document.getElementById('invBtnLast').disabled = state.invPage >= state.invTotalPages - 1;
   }
 
   async function createStock() {
