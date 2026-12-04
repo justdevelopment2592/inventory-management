@@ -1,0 +1,37 @@
+{
+  "name": "Inventory",
+  "key": "inventory",
+  "upstream": "http://localhost:9093",
+  "active": true,
+  "features": [
+    {
+      "name": "Inventory Web Portal",
+      "key": "portal-ui",
+      "routes": [
+        { "method": "GET", "path": "/", "publicRoute": true },
+        { "method": "GET", "path": "/index.html", "publicRoute": true },
+        { "method": "GET", "path": "/tokens.css", "publicRoute": true },
+        { "method": "GET", "path": "/ui-config", "publicRoute": true },
+        { "method": "GET", "path": "/favicon.ico", "publicRoute": true }
+      ]
+    },
+    {
+      "name": "Stock list",
+      "key": "stock-list",
+      "routes": [
+        { "method": "GET", "path": "/inventory/health", "publicRoute": true },
+        { "method": "GET", "path": "/inventory", "publicRoute": false },
+        { "method": "GET", "path": "/inventory/:id", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Stock management",
+      "key": "stock-management",
+      "routes": [
+        { "method": "POST", "path": "/inventory", "publicRoute": false },
+        { "method": "PATCH", "path": "/inventory/:id", "publicRoute": false },
+        { "method": "DELETE", "path": "/inventory/:id", "publicRoute": false }
+      ]
+    }
+  ]
+}
