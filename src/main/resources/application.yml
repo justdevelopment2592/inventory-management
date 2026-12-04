@@ -1,0 +1,12 @@
+server:
+  port: ${INVENTORY_PORT:9093}
+
+spring:
+  application:
+    name: inventory-service
+
+gatehouse:
+  gateway-public-url: ${GATEWAY_PUBLIC_URL:http://localhost:9090}
+  downstream:
+    signing-secret: ${GATEWAY_SIGNING_SECRET:gh_hmac_signing_secret_change_in_prod_2026}
+    signature-tolerance-seconds: 30
