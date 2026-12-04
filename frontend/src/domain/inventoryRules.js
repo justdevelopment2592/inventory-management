@@ -1,27 +1,56 @@
-// Domain Layer: Pure inventory rules, permissions, and pagination (zero DOM/IO)
+// Domain Layer: Pure Stockroom rules, tab permissions, formatting, and pagination
+
+export const STOCKROOM_TABS = [
+  { key: 'ov', label: 'Daily balance', perm: 'inventory.daily-balance:view' },
+  { key: 'in', label: 'Stock in', perm: 'inventory.stock-in:create' },
+  { key: 'out', label: 'Stock out', perm: 'inventory.stock-out:create' },
+  { key: 'cnt', label: 'Daily count', perm: 'inventory.daily-count:create' },
+  { key: 'led', label: 'Stock card', perm: 'inventory.stock-card:view' },
+  { key: 'prd', label: 'Products', perm: 'inventory.products:view' }
+];
+
+export const IN_REF_TYPES = ['Delivery receipt', 'Supplier invoice'];
+export const OUT_REF_TYPES = ['Issue slip', 'Delivery receipt', 'Sales invoice', 'Return slip'];
+export const OUT_REASONS = ['Issue to branch', 'Sale', 'Damaged or expired', 'Return to supplier'];
 
 export function hasPermission(user, perm) {
+  if (!perm) return true;
   if (!user) return false;
   const list = user.effectivePermissions || [];
   return list.includes('*') || list.includes(perm);
 }
 
-export function isLowStock(item) {
-  return Number(item.stockQty) <= Number(item.reorderLevel);
+export function firstAllowedTab(user) {
+  const found = STOCKROOM_TABS.find((t) => hasPermission(user, t.perm));
+  return found ? found.key : 'ov';
 }
 
-export function filterStockItems(items, { q, warehouse, status }) {
-  const query = (q || '').trim().toLowerCase();
-  return (items || []).filter((item) => {
-    const low = isLowStock(item);
-    if (query && !`${item.id} ${item.sku} ${item.name} ${item.category} ${item.warehouse}`.toLowerCase().includes(query)) {
-      return false;
-    }
-    if (warehouse && item.warehouse !== warehouse) return false;
-    if (status === 'low' && !low) return false;
-    if (status === 'ok' && low) return false;
-    return true;
+export function todayIso() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+export function daysAgoIso(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+export function formatLongDate(isoStr) {
+  if (!isoStr) return '';
+  return new Date(isoStr + 'T00:00').toLocaleDateString('en-PH', {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
   });
+}
+
+export function formatNum(n) {
+  return Number(n || 0).toLocaleString('en-PH');
+}
+
+export function statusBadgeHtml(status) {
+  if (status === 'OUT_OF_STOCK') return '<span class="badge bad">Out of stock</span>';
+  if (status === 'REORDER') return '<span class="badge low">Reorder</span>';
+  return '<span class="badge ok">OK</span>';
 }
 
 export function paginate(items, requestedPage, pageSize) {
@@ -46,10 +75,6 @@ export function paginate(items, requestedPage, pageSize) {
 
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[ch]));
 }

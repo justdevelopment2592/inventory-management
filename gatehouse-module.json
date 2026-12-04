@@ -1,25 +1,54 @@
 {
-  "name": "Inventory",
+  "name": "Stockroom Inventory",
   "key": "inventory",
   "upstream": "http://localhost:9093",
   "active": true,
   "features": [
     {
-      "name": "Stock list",
-      "key": "stock-list",
+      "name": "Daily balance",
+      "key": "daily-balance",
       "routes": [
         { "method": "GET", "path": "/inventory/health", "publicRoute": true },
-        { "method": "GET", "path": "/inventory", "publicRoute": false },
-        { "method": "GET", "path": "/inventory/:id", "publicRoute": false }
+        { "method": "GET", "path": "/inventory/daily-balance", "publicRoute": false }
       ]
     },
     {
-      "name": "Stock management",
-      "key": "stock-management",
+      "name": "Stock in",
+      "key": "stock-in",
       "routes": [
-        { "method": "POST", "path": "/inventory", "publicRoute": false },
-        { "method": "PATCH", "path": "/inventory/:id", "publicRoute": false },
-        { "method": "DELETE", "path": "/inventory/:id", "publicRoute": false }
+        { "method": "GET", "path": "/inventory/stock-in/recent", "publicRoute": false },
+        { "method": "POST", "path": "/inventory/stock-in", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Stock out",
+      "key": "stock-out",
+      "routes": [
+        { "method": "GET", "path": "/inventory/stock-out/recent", "publicRoute": false },
+        { "method": "POST", "path": "/inventory/stock-out", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Daily count",
+      "key": "daily-count",
+      "routes": [
+        { "method": "GET", "path": "/inventory/counts", "publicRoute": false },
+        { "method": "POST", "path": "/inventory/counts", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Stock card",
+      "key": "stock-card",
+      "routes": [
+        { "method": "GET", "path": "/inventory/movements", "publicRoute": false }
+      ]
+    },
+    {
+      "name": "Products",
+      "key": "products",
+      "routes": [
+        { "method": "GET", "path": "/inventory/products", "publicRoute": false },
+        { "method": "POST", "path": "/inventory/products", "publicRoute": false }
       ]
     }
   ]

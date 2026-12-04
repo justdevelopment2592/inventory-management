@@ -1,4 +1,4 @@
-// Application Layer: Inventory Portal Use Cases (all traffic routed through Gatehouse Gateway)
+// Application Layer: Stockroom Inventory Use Cases (all calls routed through Gatehouse Gateway)
 
 export function createInventoryUseCases({ gatewayClient, storage }) {
   return {
@@ -21,23 +21,75 @@ export function createInventoryUseCases({ gatewayClient, storage }) {
       const { body } = await gatewayClient.request('/auth/me');
       return body;
     },
-    listInventory() {
-      return gatewayClient.request('/inventory');
+
+    // 1. Daily Balance
+    async getDailyBalance(date) {
+      const q = date ? `?date=${encodeURIComponent(date)}` : '';
+      const { body } = await gatewayClient.request(`/inventory/daily-balance${q}`);
+      return body;
     },
-    createStockItem(payload) {
-      return gatewayClient.request('/inventory', {
+
+    // 2. Stock In
+    async getRecentStockIn() {
+      const { body } = await gatewayClient.request('/inventory/stock-in/recent');
+      return body;
+    },
+    async postStockIn(payload) {
+      const { body } = await gatewayClient.request('/inventory/stock-in', {
         method: 'POST',
         body: JSON.stringify(payload)
       });
+      return body;
     },
-    updateStockQty(id, stockQty) {
-      return gatewayClient.request(`/inventory/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ stockQty })
+
+    // 3. Stock Out
+    async getRecentStockOut() {
+      const { body } = await gatewayClient.request('/inventory/stock-out/recent');
+      return body;
+    },
+    async postStockOut(payload) {
+      const { body } = await gatewayClient.request('/inventory/stock-out', {
+        method: 'POST',
+        body: JSON.stringify(payload)
       });
+      return body;
     },
-    deleteStockItem(id) {
-      return gatewayClient.request(`/inventory/${id}`, { method: 'DELETE' });
+
+    // 4. Daily Count
+    async getCountHistory() {
+      const { body } = await gatewayClient.request('/inventory/counts');
+      return body;
+    },
+    async postDailyCount(payload) {
+      const { body } = await gatewayClient.request('/inventory/counts', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      return body;
+    },
+
+    // 5. Stock Card
+    async getStockCard({ productId, from, to, q }) {
+      const params = new URLSearchParams();
+      if (productId) params.set('productId', productId);
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      if (q) params.set('q', q);
+      const { body } = await gatewayClient.request(`/inventory/movements?${params.toString()}`);
+      return body;
+    },
+
+    // 6. Products
+    async listProducts() {
+      const { body } = await gatewayClient.request('/inventory/products');
+      return body;
+    },
+    async createProduct(payload) {
+      const { body } = await gatewayClient.request('/inventory/products', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      return body;
     }
   };
 }

@@ -3,10 +3,21 @@ server:
 
 spring:
   application:
-    name: inventory-service
+    name: stockroom-inventory-service
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3307}/${INVENTORY_DB_NAME:gatehouse_stockroom}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:gatehouse_root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
 
 gatehouse:
-  gateway-public-url: ${GATEWAY_PUBLIC_URL:http://localhost:9090}
   downstream:
     signing-secret: ${GATEWAY_SIGNING_SECRET:gh_hmac_signing_secret_change_in_prod_2026}
     signature-tolerance-seconds: 30

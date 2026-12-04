@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gatehouse Inventory — Warehouse Portal</title>
+  <title>Stockroom — Daily Inventory Management</title>
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/src/presentation/styles/inventory.css" />
 </head>
@@ -11,37 +11,35 @@
 
 <header>
   <div class="logo">
-    <div class="logo-badge">IN</div>
+    <div class="logo-badge">SR</div>
     <div>
-      <h1>Warehouse Inventory Portal</h1>
-      <small>Clean Architecture Frontend · Authenticated via Gatehouse API Gateway</small>
+      <h1>Stockroom</h1>
+      <small>Daily Inventory Management · Secured by Gatehouse API Gateway</small>
     </div>
   </div>
   <div class="row" style="align-items:center;">
     <span class="pill" id="gwStatusPill">Gateway: connecting…</span>
     <span class="pill hidden" id="userBadge"></span>
-    <button class="btn secondary sm hidden" id="btnRefresh">Sync Now</button>
+    <button class="btn secondary sm hidden" id="btnSync">Sync</button>
     <button class="btn danger sm hidden" id="btnLogout">Sign Out</button>
   </div>
 </header>
 
-<!-- LOGIN SCREEN -->
+<!-- GATEHOUSE SSO LOGIN -->
 <div id="loginScreen" class="login-wrap hidden">
   <div class="card">
-    <h2>Sign in with Gatehouse SSO</h2>
-    <p class="sub">Authenticates through API Gateway (<code id="gwUrlLabel">http://localhost:9090</code>) using central IAM credentials.</p>
-
+    <h2>Sign in to Stockroom</h2>
+    <p class="sub">Authenticates via Gatehouse API Gateway (<code id="gwUrlLabel">http://localhost:9090</code>).</p>
     <div style="margin-bottom: 14px;">
-      <label>Quick Demo Personas</label>
+      <label>Quick Demo Accounts</label>
       <div class="row">
         <button class="btn secondary sm" data-demo="admin@gatehouse.local|Admin@12345">Admin (Full)</button>
-        <button class="btn secondary sm" data-demo="manager@gatehouse.local|Manager@12345">Manager (View/Add/Edit)</button>
+        <button class="btn secondary sm" data-demo="manager@gatehouse.local|Manager@12345">Inventory Clerk</button>
         <button class="btn secondary sm" data-demo="viewer@gatehouse.local|Viewer@12345">Viewer (Read-Only)</button>
       </div>
     </div>
-
     <div style="margin-bottom: 12px;">
-      <label>Email Address</label>
+      <label>Email</label>
       <input id="emailInput" type="email" value="manager@gatehouse.local" />
     </div>
     <div style="margin-bottom: 16px;">
@@ -53,79 +51,10 @@
   </div>
 </div>
 
-<!-- DASHBOARD -->
-<div id="dashboardScreen" class="container hidden">
-  <div class="kpis">
-    <div class="kpi"><small>Total SKUs</small><strong id="kpiTotal">0</strong></div>
-    <div class="kpi"><small>Low Stock Alerts</small><strong id="kpiLow" style="color:var(--color-warning);">0</strong></div>
-    <div class="kpi"><small>Gateway Valkey Cache</small><strong id="kpiCache" style="font-size:18px; color:var(--color-secondary);">—</strong></div>
-    <div class="kpi"><small>Verified Downstream Header</small><strong id="kpiIdentity" style="font-size:14px; margin-top:8px;">—</strong></div>
-  </div>
-
-  <div class="card hidden" id="invDeniedCard" style="border-color:#fecaca; background:var(--color-error-soft);">
-    <h3 style="color:var(--color-error);">&#128274; Access Denied</h3>
-    <p id="invDeniedMsg" style="font-size:13.5px; margin-bottom:8px;">You do not have permission to view warehouse inventory.</p>
-    <div style="font-size:13px; color:var(--muted);">Please contact your Administrator if you believe you should have access to this page.</div>
-  </div>
-
-  <div class="card" id="createCard">
-    <h3>Add New Inventory SKU</h3>
-    <p class="sub" id="createPermHint">Add new stock items to the warehouse catalog.</p>
-    <div class="row">
-      <div style="width:130px;"><label>SKU</label><input id="inSku" placeholder="GPU-H200" /></div>
-      <div style="flex:1; min-width:190px;"><label>Item Name</label><input id="inName" placeholder="Tensor Core Accelerator" /></div>
-      <div style="width:130px;"><label>Category</label><input id="inCat" value="Hardware" /></div>
-      <div style="width:130px;"><label>Warehouse</label><input id="inWh" value="SG-West-1" /></div>
-      <div style="width:95px;"><label>Qty</label><input id="inQty" type="number" value="12" /></div>
-      <div style="width:95px;"><label>Reorder At</label><input id="inReorder" type="number" value="5" /></div>
-      <div style="width:115px;"><label>Unit USD</label><input id="inPrice" type="number" step="0.01" value="1850.00" /></div>
-      <button class="btn" id="btnCreateStock">+ Add SKU</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-      <h3 style="margin:0;">Live Warehouse Stock</h3>
-      <span style="font-size:12px; color:var(--muted);">Routed via <code id="gwRouteHint">http://localhost:9090/inventory</code></span>
-    </div>
-    <div class="row" style="margin-bottom:12px; background:var(--color-canvas); border:1px solid var(--border); border-radius:var(--rounded-md); padding:10px;">
-      <div style="flex:1.4; min-width:180px;"><label>Search Stock</label><input id="invf_q" placeholder="Search ID, SKU, name, category..." /></div>
-      <div style="width:160px;"><label>Warehouse</label><select id="invf_wh"><option value="">All Warehouses</option></select></div>
-      <div style="width:145px;"><label>Stock Level</label><select id="invf_status"><option value="">All Levels</option><option value="ok">Healthy (OK)</option><option value="low">Low Stock</option></select></div>
-      <button class="btn secondary sm" id="btnResetFilters">Reset</button>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>ID / SKU</th>
-          <th>Item</th>
-          <th>Warehouse</th>
-          <th>On Hand</th>
-          <th>Unit Price</th>
-          <th>Last Updated By</th>
-          <th>Gateway Actions</th>
-        </tr>
-      </thead>
-      <tbody id="stockTableBody"></tbody>
-    </table>
-    <div class="row" style="justify-content:space-between; align-items:center; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
-      <div id="invPageSummary" style="font-size:12.5px; color:var(--muted);">Showing 0 of 0 items</div>
-      <div class="row" style="align-items:center; gap:8px;">
-        <label style="margin:0; font-size:12px;">Per page:</label>
-        <select id="invPageSize" style="width:72px; padding:5px 8px;">
-          <option value="5">5</option>
-          <option value="10" selected>10</option>
-          <option value="25">25</option>
-          <option value="50">50</option>
-        </select>
-        <button class="btn secondary sm" id="invBtnFirst">« First</button>
-        <button class="btn secondary sm" id="invBtnPrev">‹ Prev</button>
-        <span class="pill" id="invPageIndicator">Page 1 of 1</span>
-        <button class="btn secondary sm" id="invBtnNext">Next ›</button>
-        <button class="btn secondary sm" id="invBtnLast">Last »</button>
-      </div>
-    </div>
-  </div>
+<!-- STOCKROOM APP SHELL -->
+<div id="appShell" class="layout hidden">
+  <nav id="stockroomNav"></nav>
+  <main id="stockroomMain"></main>
 </div>
 
 <div class="toast" id="toast"></div>
