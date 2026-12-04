@@ -180,9 +180,19 @@
     </div>
   </div>
 
+  <div class="card hidden" id="invDeniedCard" style="border-color:rgba(239,68,68,0.55); background:rgba(239,68,68,0.10);">
+    <h3 style="color:#fca5a5;">&#128274; Access Denied (403 Forbidden)</h3>
+    <p id="invDeniedMsg" style="font-size:13.5px; margin-bottom:10px;">
+      Your account does not have permission to view warehouse inventory.
+    </p>
+    <div style="font-size:12.5px; color:var(--muted);">
+      Required permission: <code>inventory.stock-list:view</code> (or <code>*</code>). Ask an administrator in Gatehouse IAM Console to assign it.
+    </div>
+  </div>
+
   <div class="card" id="createCard">
     <h3>Add New Inventory SKU</h3>
-    <p class="sub">Requires <code>inventory.stock-management:create</code> (or <code>*</code>) at the API Gateway.</p>
+    <p class="sub" id="createPermHint">Requires <code>inventory.stock-management:create</code> (or <code>*</code>) at the API Gateway.</p>
     <div class="row">
       <div style="width:130px;"><label>SKU</label><input id="inSku" placeholder="GPU-H200" /></div>
       <div style="flex:1; min-width:190px;"><label>Item Name</label><input id="inName" placeholder="Tensor Core Accelerator" /></div>
@@ -316,6 +326,9 @@
     state.user = null;
     localStorage.removeItem('inv_access_token');
     localStorage.removeItem('inv_refresh_token');
+    document.getElementById('stockTableBody').innerHTML = '';
+    document.getElementById('permPills').innerHTML = '';
+    document.getElementById('invDeniedCard').classList.add('hidden');
     document.getElementById('dashboardScreen').classList.add('hidden');
     document.getElementById('loginScreen').classList.remove('hidden');
     document.getElementById('userBadge').classList.add('hidden');
@@ -346,7 +359,12 @@
     const invPerms = (state.user.effectivePermissions || []).filter(p => p === '*' || p.startsWith('inventory.'));
     document.getElementById('permPills').innerHTML = invPerms.length
       ? invPerms.map(p => `<code style="margin-right:6px;">${esc(p)}</code>`).join('')
-      : '<span style="color:var(--muted);font-size:13px;">No inventory permissions assigned</span>';
+      : '<span style="color:#fca5a5;font-size:13px;">No inventory permissions assigned</span>';
+
+    const canCreate = hasPerm('inventory.stock-management:create');
+    document.getElementById('createPermHint').innerHTML = canCreate
+      ? 'Authorized with <code>inventory.stock-management:create</code>.'
+      : '<span style="color:#fcd34d;">Read-only: your role lacks <code>inventory.stock-management:create</code> (submitting will return 403 Forbidden from Gateway).</span>';
 
     await loadInventoryList();
   }
@@ -359,37 +377,47 @@
   }
 
   async function loadInventoryList() {
-    const { body, headers } = await gwFetch('/inventory');
-    document.getElementById('kpiTotal').textContent = body.count;
-    document.getElementById('kpiLow').textContent = body.lowStockCount;
-    document.getElementById('kpiCache').textContent = headers.get('x-gatehouse-cache') || 'MISS';
-    const id = body.verifiedGatewayIdentity || {};
-    document.getElementById('kpiIdentity').textContent = `${id.email || 'anon'} (${id.roles || 'no-role'})`;
+    const deniedCard = document.getElementById('invDeniedCard');
+    try {
+      const { body, headers } = await gwFetch('/inventory');
+      deniedCard.classList.add('hidden');
+      document.getElementById('kpiTotal').textContent = body.count;
+      document.getElementById('kpiLow').textContent = body.lowStockCount;
+      document.getElementById('kpiCache').textContent = headers.get('x-gatehouse-cache') || 'MISS';
+      const id = body.verifiedGatewayIdentity || {};
+      document.getElementById('kpiIdentity').textContent = `${id.email || 'anon'} (${id.roles || 'no-role'})`;
 
-    const canEdit = hasPerm('inventory.stock-management:edit');
-    const canDel = hasPerm('inventory.stock-management:delete');
+      const canEdit = hasPerm('inventory.stock-management:edit');
+      const canDel = hasPerm('inventory.stock-management:delete');
 
-    document.getElementById('stockTableBody').innerHTML = (body.items || []).map(item => {
-      const low = item.stockQty <= item.reorderLevel;
-      return `<tr>
-        <td><strong>${esc(item.id)}</strong><br/><code>${esc(item.sku)}</code></td>
-        <td><strong>${esc(item.name)}</strong><br/><small style="color:var(--muted)">${esc(item.category)}</small></td>
-        <td><span class="badge">${esc(item.warehouse)}</span></td>
-        <td>
-          <strong>${item.stockQty}</strong>
-          ${low ? '<span class="badge low">LOW</span>' : '<span class="badge ok">OK</span>'}
-        </td>
-        <td>$${Number(item.unitPriceUsd).toFixed(2)}</td>
-        <td><code>${esc(item.updatedBy)}</code></td>
-        <td>
-          <div class="row" style="gap:6px;">
-            <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${item.stockQty + 1})" title="${canEdit ? 'Add 1 unit' : 'Test Gateway 403'}">+1</button>
-            <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${Math.max(0, item.stockQty - 1)})" title="${canEdit ? 'Remove 1 unit' : 'Test Gateway 403'}">-1</button>
-            <button class="btn danger sm" onclick="deleteItem('${item.id}')" title="${canDel ? 'Delete SKU' : 'Test Gateway 403'}">Delete</button>
-          </div>
-        </td>
-      </tr>`;
-    }).join('');
+      document.getElementById('stockTableBody').innerHTML = (body.items || []).map(item => {
+        const low = item.stockQty <= item.reorderLevel;
+        return `<tr>
+          <td><strong>${esc(item.id)}</strong><br/><code>${esc(item.sku)}</code></td>
+          <td><strong>${esc(item.name)}</strong><br/><small style="color:var(--muted)">${esc(item.category)}</small></td>
+          <td><span class="badge">${esc(item.warehouse)}</span></td>
+          <td>
+            <strong>${item.stockQty}</strong>
+            ${low ? '<span class="badge low">LOW</span>' : '<span class="badge ok">OK</span>'}
+          </td>
+          <td>$${Number(item.unitPriceUsd).toFixed(2)}</td>
+          <td><code>${esc(item.updatedBy)}</code></td>
+          <td>
+            <div class="row" style="gap:6px;">
+              <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${item.stockQty + 1})" title="${canEdit ? 'Add 1 unit' : 'Test Gateway 403'}">+1</button>
+              <button class="btn secondary sm" onclick="adjustQty('${item.id}', ${Math.max(0, item.stockQty - 1)})" title="${canEdit ? 'Remove 1 unit' : 'Test Gateway 403'}">-1</button>
+              <button class="btn danger sm" onclick="deleteItem('${item.id}')" title="${canDel ? 'Delete SKU' : 'Test Gateway 403'}">Delete</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (e) {
+      document.getElementById('stockTableBody').innerHTML = '';
+      document.getElementById('kpiTotal').textContent = '—';
+      document.getElementById('kpiLow').textContent = '—';
+      document.getElementById('invDeniedMsg').textContent = e.message;
+      deniedCard.classList.remove('hidden');
+    }
   }
 
   async function createStock() {
